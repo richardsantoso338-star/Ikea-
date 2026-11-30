@@ -14,4 +14,19 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   }
 });
 
-export default app;
+export default function handler(req: Request, res: Response) {
+  const rawUrl = req.url || '/';
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    const apiPath = parsed.searchParams.get('__api_path');
+    if (apiPath !== null) {
+      parsed.searchParams.delete('__api_path');
+      const cleanPath = `/api/${apiPath.replace(/^\/+/, '')}`;
+      const qs = parsed.searchParams.toString();
+      req.url = qs ? `${cleanPath}?${qs}` : cleanPath;
+    }
+  } catch {
+    // keep original req.url if URL parsing fails
+  }
+  return app(req, res);
+}
