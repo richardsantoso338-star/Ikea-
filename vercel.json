@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index.mjs?__api_path=$1"
+      "destination": "/api/index?__api_path=$1"
     },
     {
       "source": "/((?!api(?:/|$)|assets/|src/assets/).*)",
