@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { createApiApp } from '../server/app.ts';
+import { createApiApp } from './app.ts';
 
 const app = createApiApp();
 

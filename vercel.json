@@ -5,6 +5,10 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/:match*",
+      "destination": "/api/index.mjs"
+    },
+    {
       "source": "/((?!api(?:/|$)|assets/|src/assets/).*)",
       "destination": "/index.html"
     }
