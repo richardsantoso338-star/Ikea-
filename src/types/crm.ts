@@ -117,6 +117,24 @@ export interface B2bActivity {
   createdAt: string;
 }
 
+export interface B2bCompanyOrder {
+  id: number;
+  orderNumber: string;
+  productId?: number;
+  productName: string;
+  qty: number;
+  grossAmountIdr: number;
+  discountPercent: number;
+  discountFixedIdr: number;
+  netAmountIdr: number;
+  paymentStatus: 'Lunas' | 'Termin B2B' | 'Menunggu Pembayaran';
+  orderDate: string; // YYYY-MM-DD
+  orderDateMs: number;
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+}
+
 export interface B2bCompany {
   id: number;
   ptName: string;
@@ -145,12 +163,15 @@ export interface B2bCompany {
   initialCommunicationNote: string;
   isCustomer: boolean;
   isArchived: boolean;
+  approvedAt?: string;
+  approvedAtMs?: number;
   convertedAt?: string;
   convertedBy?: string;
   createdAt: string;
   createdAtMs?: number;
   pics: B2bPic[];
   activities: B2bActivity[];
+  orders?: B2bCompanyOrder[];
 }
 
 export interface B2bDiscountOffer {
@@ -190,6 +211,10 @@ export interface B2bCompanyDraft {
   interestedProduct: string;
   businessNeeds: string;
   estimatedValueText: string;
+  discountPercent?: number;
+  discountFixedText?: string;
+  discountCode?: string;
+  discountNote?: string;
   cooperationNotes: string;
   assignedStaff: string;
   prospectStatus: B2bProspectStatus;
@@ -382,7 +407,7 @@ export interface InternalEmployeeAccount {
   updatedAt: string;
 }
 
-export type SalesPeriodFilter = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
+export type SalesPeriodFilter = 'all' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 
 export interface AdminSalesTrendPoint {
   label: string;
@@ -441,6 +466,104 @@ export interface AdminSalesAnalyticsResponse {
   productCompositionSlices: AdminSalesCompositionSlice[];
   paymentCompositionSlices: AdminSalesCompositionSlice[];
   recentOrders: StoreOrder[];
+}
+
+export interface AdminB2cCustomerInsight {
+  customerId: number;
+  customerCode: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  city: string;
+  loyaltyTier: LoyaltyTier;
+  totalOrders: number;
+  paidOrders: number;
+  pendingOrders: number;
+  canceledOrders: number;
+  totalUnits: number;
+  totalPaidSpendIdr: number;
+  pendingSpendIdr: number;
+  lastOrderAt: string;
+  orders: StoreOrder[];
+  trendSeries?: {
+    label: string;
+    revenue: number;
+    ordersCount: number;
+    unitsSold: number;
+  }[];
+}
+
+export interface AdminB2bCompanyInsight {
+  companyId: number;
+  ptName: string;
+  brandName: string;
+  industry: string;
+  city: string;
+  assignedStaff: string;
+  isCustomer: boolean;
+  prospectStatus: string;
+  approvedAt?: string;
+  convertedAt?: string;
+  convertedBy?: string;
+  estimatedValueIdr: number;
+  orderCount: number;
+  totalUnits: number;
+  totalGrossIdr: number;
+  totalNetIdr: number;
+  totalDiscountSavedIdr: number;
+  lastOrderDate: string;
+  orders: B2bCompanyOrder[];
+  trendSeries?: {
+    label: string;
+    netRevenue: number;
+    ordersCount: number;
+    unitsSold: number;
+  }[];
+}
+
+export interface AdminPurchaseInsightsResponse {
+  period: SalesPeriodFilter;
+  rangeLabel: string;
+  startMs: number;
+  endMs: number;
+  b2c: {
+    summary: {
+      totalCustomers: number;
+      activeBuyersCount: number;
+      totalOrders: number;
+      paidOrders: number;
+      pendingOrders: number;
+      totalUnits: number;
+      totalPaidSpendIdr: number;
+      totalPendingSpendIdr: number;
+    };
+    trendSeries: {
+      label: string;
+      revenue: number;
+      ordersCount: number;
+      unitsSold: number;
+    }[];
+    customers: AdminB2cCustomerInsight[];
+  };
+  b2b: {
+    summary: {
+      totalApprovedClients: number;
+      totalProspects: number;
+      totalB2bOrders: number;
+      paidOrTerminOrders: number;
+      totalUnits: number;
+      totalGrossIdr: number;
+      totalNetIdr: number;
+      totalDiscountSavedIdr: number;
+    };
+    trendSeries: {
+      label: string;
+      netRevenue: number;
+      ordersCount: number;
+      unitsSold: number;
+    }[];
+    companies: AdminB2bCompanyInsight[];
+  };
 }
 
 export interface EmployeeActivityLogEntry {
@@ -543,6 +666,55 @@ export interface AnonymousFeedbackItem {
   history: AnonymousFeedbackHistoryEntry[];
 }
 
+export interface WorkScheduleItem {
+  id: number;
+  scheduleCode: string;
+  companyId: number;
+  ptName: string;
+  brandName?: string;
+  industry: string;
+  city: string;
+  companyPicName?: string;
+  companyPicPhone?: string;
+  picUsername: string;
+  picFullName: string;
+  activityTitle: string;
+  notes: string;
+  scheduledDate: string;
+  dueDate: string;
+  dueTime: string;
+  deadlineMs: number;
+  status: 'Terjadwal' | 'Selesai';
+  completedAt?: string;
+  completedAtMs?: number | null;
+  createdBy: string;
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export interface WorkOverdueNotification {
+  id: number;
+  scheduleId: number;
+  scheduleCode: string;
+  companyId: number;
+  ptName: string;
+  picUsername: string;
+  picFullName: string;
+  activityTitle: string;
+  notes: string;
+  dueDate: string;
+  dueTime: string;
+  deadlineMs: number;
+  lateDurationLabel: string;
+  title: string;
+  message: string;
+  targetAudience: 'admin';
+  isRead: boolean;
+  isResolved: boolean;
+  createdAt: string;
+  createdAtMs: number;
+}
+
 export interface CompanySettings {
   companyName: string;
   email: string;
@@ -561,6 +733,8 @@ export interface MagnumCrmDatabase {
   complaints: Complaint[];
   complaintCategories: string[];
   complaintNotifications: ComplaintNotification[];
+  workSchedules: WorkScheduleItem[];
+  workNotifications: WorkOverdueNotification[];
   users: RegisteredUser[];
   settings: CompanySettings;
   b2bDraft: B2bCompanyDraft | null;

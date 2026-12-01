@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Store,
@@ -41,7 +42,6 @@ import {
   AuthBootstrapStatus,
   AuthSessionUser,
   B2bCompany,
-  B2bDiscountOffer,
   B2cCustomer,
   Complaint,
   ComplaintPriority,
@@ -52,16 +52,20 @@ import {
   StoreProduct,
   ThemeTokens,
   UserRole,
+  WorkScheduleItem,
 } from '../types/crm';
 import {
   INITIAL_DB,
   computeAutoLoyaltyTier,
   computeB2cMetricsForCustomer,
+  computeDeadlineMsFromIso,
   formatIdr,
   getEffectivePrice,
   getNextTierInfo,
   loadCart,
+  randomStock10To20,
   saveCart,
+  syncClientWorkNotifications,
 } from '../data/seedData';
 import {
   apiClient,
@@ -83,10 +87,10 @@ import {
   CrmB2bIcon,
   CrmComplaintsIcon,
   CrmCustomersIcon,
-  CrmDiscountIcon,
   CrmProductsIcon,
   CrmReportsIcon,
   CrmSalesIcon,
+  CrmScheduleIcon,
   CrmSettingsIcon,
   CrmTransactionsIcon,
   InternalIconProps,
@@ -419,7 +423,7 @@ export default function MagnumAppShell({
 
   // Staff CRM tabs (Admin uses dedicated 4-function AdminDashboard)
   const [b2bTab, setB2bTab] = useState<
-    'dashboard' | 'analytics' | 'prospects' | 'customers' | 'discounts' | 'followups'
+    'dashboard' | 'analytics' | 'prospects' | 'customers' | 'followups'
   >('dashboard');
   const [b2cTab, setB2cTab] = useState<
     'dashboard' | 'analytics' | 'orders' | 'tickets' | 'catalog' | 'settings'
@@ -613,14 +617,14 @@ export default function MagnumAppShell({
   type TabOrdersState = {
     store: ('home' | 'products' | 'orders' | 'contact')[];
     portal: PortalRoute[];
-    b2b: ('dashboard' | 'analytics' | 'prospects' | 'customers' | 'discounts' | 'followups')[];
+    b2b: ('dashboard' | 'analytics' | 'prospects' | 'customers' | 'followups')[];
     b2c: ('dashboard' | 'analytics' | 'orders' | 'tickets' | 'catalog' | 'settings')[];
   };
 
   const DEFAULT_TAB_ORDERS: TabOrdersState = {
     store: ['home', 'products', 'orders', 'contact'],
     portal: ['portal_home', 'portal_profile', 'portal_transactions', 'portal_help'],
-    b2b: ['dashboard', 'analytics', 'prospects', 'customers', 'discounts', 'followups'],
+    b2b: ['dashboard', 'analytics', 'prospects', 'customers', 'followups'],
     b2c: ['dashboard', 'analytics', 'orders', 'tickets', 'catalog', 'settings'],
   };
 
@@ -777,8 +781,7 @@ export default function MagnumAppShell({
     analytics: { label: 'Analitik', icon: CrmAnalyticsIcon },
     prospects: { label: 'Prospek', icon: CrmCustomersIcon },
     customers: { label: 'Klien B2B', icon: CrmSalesIcon },
-    discounts: { label: 'Diskon', icon: CrmDiscountIcon },
-    followups: { label: 'Follow-up', icon: CrmReportsIcon },
+    followups: { label: 'Jadwal', icon: CrmScheduleIcon },
     orders: { label: 'Order', icon: CrmTransactionsIcon },
     tickets: { label: 'Aduan', icon: CrmComplaintsIcon },
     catalog: { label: 'Katalog', icon: CrmProductsIcon },
@@ -915,7 +918,7 @@ export default function MagnumAppShell({
   const [prodPrice, setProdPrice] = useState('');
   const [prodPromoDiscount, setProdPromoDiscount] = useState('0');
   const [prodPromoLabel, setProdPromoLabel] = useState('');
-  const [prodStock, setProdStock] = useState('10');
+  const [prodStock, setProdStock] = useState(() => String(randomStock10To20()));
   const [prodIsFeatured, setProdIsFeatured] = useState(true);
   const [prodDescription, setProdDescription] = useState('');
   const [prodImage, setProdImage] = useState('/assets/ikea/lack.jpg');
@@ -930,7 +933,7 @@ export default function MagnumAppShell({
     setProdPrice('');
     setProdPromoDiscount('0');
     setProdPromoLabel('');
-    setProdStock('10');
+    setProdStock(String(randomStock10To20()));
     setProdIsFeatured(true);
     setProdDescription('');
     setProdImage('/assets/ikea/lack.jpg');
@@ -1071,20 +1074,23 @@ export default function MagnumAppShell({
     order: StoreOrder,
     actor: string
   ): IkeaCrmDatabase => {
+    const cleanDigits = (v: string | undefined) => (v || '').replace(/\D/g, '');
+    const orderPhoneDigits = cleanDigits(order.customerPhone);
     let customers = [...draftDb.b2cCustomers];
     let existingIdx = customers.findIndex(
       (c) =>
         (order.customerId && c.id === order.customerId) ||
         (order.customerEmail &&
+          c.email &&
           c.email.toLowerCase() === order.customerEmail.toLowerCase()) ||
-        (order.customerPhone && c.phone === order.customerPhone)
+        (orderPhoneDigits && cleanDigits(c.phone) === orderPhoneDigits)
     );
 
     if (existingIdx === -1) {
       const nextId = customers.reduce((m, c) => Math.max(m, c.id), 0) + 1;
       const newCustomer: B2cCustomer = {
-        id: nextId,
-        customerCode: `CUST-B2C-${String(nextId).padStart(4, '0')}`,
+        id: order.customerId || nextId,
+        customerCode: `CUST-B2C-${String(order.customerId || nextId).padStart(4, '0')}`,
         fullName: order.customerName,
         email: order.customerEmail,
         phone: order.customerPhone,
@@ -1095,22 +1101,33 @@ export default function MagnumAppShell({
         crmStatus: 'Active',
         manualLoyaltyTier: 'Member Baru',
         loyaltyHistory: [],
-        internalNotes: `Terdaftar otomatis saat checkout ${order.orderNumber}`,
+        internalNotes: `Terdaftar otomatis saat pembelian ${order.orderNumber}`,
         activities: [],
         createdAt: 'Hari ini',
         createdAtMs: Date.now(),
       };
       customers.push(newCustomer);
       existingIdx = customers.length - 1;
+    } else {
+      const curr = customers[existingIdx];
+      customers[existingIdx] = {
+        ...curr,
+        email: curr.email && curr.email !== '-' ? curr.email : order.customerEmail || curr.email,
+        phone: curr.phone && curr.phone !== '-' ? curr.phone : order.customerPhone || curr.phone,
+        address:
+          curr.address && curr.address !== '-' ? curr.address : order.address || curr.address,
+        city: curr.city && curr.city !== '-' ? curr.city : order.city || curr.city,
+      };
     }
 
     const cust = customers[existingIdx];
+    const custPhoneDigits = cleanDigits(cust.phone);
     const paidCount = draftDb.orders.filter(
       (o) =>
         o.paymentStatus === 'Lunas' &&
         (o.customerId === cust.id ||
           (cust.email && o.customerEmail.toLowerCase() === cust.email.toLowerCase()) ||
-          (cust.phone && o.customerPhone === cust.phone))
+          (custPhoneDigits && cleanDigits(o.customerPhone) === custPhoneDigits))
     ).length;
 
     const autoTier = computeAutoLoyaltyTier(paidCount);
@@ -1141,6 +1158,20 @@ export default function MagnumAppShell({
     return { ...draftDb, b2cCustomers: customers };
   };
 
+  const mergeServerCustomerIntoList = (
+    list: B2cCustomer[],
+    serverCust?: B2cCustomer | null
+  ): B2cCustomer[] => {
+    if (!serverCust) return list;
+    const idx = list.findIndex((c) => c.id === serverCust.id);
+    if (idx >= 0) {
+      const next = [...list];
+      next[idx] = serverCust;
+      return next;
+    }
+    return [serverCust, ...list];
+  };
+
   const handlePlaceOrder = async () => {
     if (cartDetailed.length === 0) return;
     if (!checkoutName.trim() || !checkoutPhone.trim() || !checkoutAddress.trim()) {
@@ -1169,16 +1200,20 @@ export default function MagnumAppShell({
           notes: payload.notes,
         });
       }
-      setDb((prev) => ({
-        ...prev,
-        products: res.products,
-        orders: [res.order, ...prev.orders.filter((o) => o.orderNumber !== res.order.orderNumber)],
-      }));
+      setDb((prev) => {
+        const nextDb: IkeaCrmDatabase = {
+          ...prev,
+          products: res.products,
+          orders: [res.order, ...prev.orders.filter((o) => o.orderNumber !== res.order.orderNumber)],
+          b2cCustomers: mergeServerCustomerIntoList(prev.b2cCustomers, res.customer),
+        };
+        return syncCustomerAndBadgeForOrder(nextDb, res.order, 'Pembelian Langsung');
+      });
       setCart([]);
       setActiveOrderNumber(res.order.orderNumber);
       setTrackingSearch(res.order.orderNumber);
       onChangeStoreRoute('payment');
-      showToast(`Pesanan ${res.order.orderNumber} berhasil dibuat!`);
+      showToast(`Pesanan ${res.order.orderNumber} berhasil dibuat & masuk ke profil pembeli!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal membuat pesanan.');
     }
@@ -1192,7 +1227,11 @@ export default function MagnumAppShell({
         const updatedOrders = hasOrder
           ? prev.orders.map((o) => (o.orderNumber === orderNumber ? res.order : o))
           : [res.order, ...prev.orders];
-        const nextDb = { ...prev, orders: updatedOrders };
+        const nextDb: IkeaCrmDatabase = {
+          ...prev,
+          orders: updatedOrders,
+          b2cCustomers: mergeServerCustomerIntoList(prev.b2cCustomers, res.customer),
+        };
         return syncCustomerAndBadgeForOrder(nextDb, res.order, 'Verifikasi Pembayaran');
       });
       showToast(`Pembayaran ${orderNumber} Lunas & Loyalty Badge diperbarui!`);
@@ -1429,6 +1468,26 @@ export default function MagnumAppShell({
   const staffUsers = useMemo(
     () => db.users.filter((u) => u.role === 'staff' || u.role === 'admin'),
     [db.users]
+  );
+
+  const activeInternalStaffUsers = useMemo(() => {
+    const activeOnly = db.users.filter((u) => u.role === 'staff' && u.status === 'Active');
+    const pool = activeOnly.length > 0 ? activeOnly : db.users.filter((u) => u.role === 'staff');
+    return pool.map((u) => ({
+      identifier: u.identifier,
+      fullName: u.fullName,
+      department: u.department,
+    }));
+  }, [db.users]);
+
+  const overdueWorkScheduleCount = useMemo(() => {
+    const now = Date.now();
+    return (db.workSchedules || []).filter((w) => w.status !== 'Selesai' && now > w.deadlineMs).length;
+  }, [db.workSchedules]);
+
+  const openWorkScheduleCount = useMemo(
+    () => (db.workSchedules || []).filter((w) => w.status !== 'Selesai').length,
+    [db.workSchedules]
   );
 
   const handleCreateComplaint = async (payload: {
@@ -1792,7 +1851,7 @@ export default function MagnumAppShell({
   return (
     <div
       data-glass-scheme={darkTheme ? 'dark' : 'light'}
-      className={`flex-1 flex flex-col overflow-hidden relative ${t.bg} ${t.text}`}
+      className={`flex-1 min-h-0 flex flex-col overflow-hidden relative ${t.bg} ${t.text}`}
     >
       {/* Theme-Matched Velvet/Champagne Backdrop + 24k Gold Flecks ("Bercak Emas") */}
       <GoldFleckBackdrop darkTheme={darkTheme} />
@@ -1823,7 +1882,8 @@ export default function MagnumAppShell({
             <button
               onClick={() => setShowGlassPanel(false)}
               className="p-1 rounded-full hover:bg-white/10"
-              aria-label="Tutup Panel Glass"
+              title="Kembali / Tutup"
+              aria-label="Kembali / Tutup Panel Glass"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1979,7 +2039,7 @@ export default function MagnumAppShell({
 
           <div
             onScroll={handleContainerScroll}
-            className="relative z-10 flex-1 min-h-0 overflow-y-auto pt-16 pb-6 px-3.5"
+            className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain pt-16 pb-10 px-3.5"
           >
             <div className="max-w-5xl mx-auto">
               <AdminDashboard
@@ -2043,6 +2103,28 @@ export default function MagnumAppShell({
                 <span className="sm:hidden md:hidden">Masukan</span>
               </button>
               <button
+                onClick={() => {
+                  onChangeCrmMode('B2B');
+                  setB2bTab('followups');
+                }}
+                title="Buka Jadwal Tim PIC & Ambil Data"
+                className={`glass-btn relative px-2 py-1 rounded-full text-[10px] flex items-center gap-1 ${
+                  crmMode === 'B2B' && b2bTab === 'followups' ? 'glass-btn--prominent' : ''
+                }`}
+              >
+                <CrmScheduleIcon
+                  className="w-3.5 h-3.5"
+                  variant={crmIconVariant}
+                  active={crmMode === 'B2B' && b2bTab === 'followups'}
+                />
+                <span className="hidden sm:inline">Jadwal</span>
+                {overdueWorkScheduleCount > 0 && (
+                  <span className="min-w-[14px] h-3.5 px-1 rounded-full bg-red-500 text-white text-[8px] font-extrabold flex items-center justify-center">
+                    {overdueWorkScheduleCount}
+                  </span>
+                )}
+              </button>
+              <button
                 onClick={() =>
                   crmMode === 'B2B' ? setB2bTab('analytics') : setB2cTab('analytics')
                 }
@@ -2092,7 +2174,7 @@ export default function MagnumAppShell({
             onScroll={handleContainerScroll}
             onTouchStart={crmMode === 'B2B' ? b2bSwipe.onTouchStart : b2cSwipe.onTouchStart}
             onTouchEnd={crmMode === 'B2B' ? b2bSwipe.onTouchEnd : b2cSwipe.onTouchEnd}
-            className="relative z-10 flex-1 min-h-0 overflow-y-auto pt-16 pb-24 px-3.5"
+            className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain pt-16 pb-28 px-3.5"
           >
             <div className="max-w-4xl mx-auto">
               {crmMode === 'B2B' ? (
@@ -2109,23 +2191,26 @@ export default function MagnumAppShell({
                   t={t}
                   isAdmin={false}
                   currentStaffId={currentStaffId}
+                  internalStaffUsers={activeInternalStaffUsers}
                   companies={db.b2bCompanies}
+                  workSchedules={db.workSchedules || []}
                   products={db.products}
-                  b2bDiscounts={db.b2bDiscounts || []}
                   b2bDraft={db.b2bDraft}
                   b2cCustomersCount={db.b2cCustomers.length}
                   b2cPaidSalesIdr={b2cPaidSalesIdr}
                   activeSubTab={b2bTab}
                   onSaveDraft={(draft) => setDb((prev) => ({ ...prev, b2bDraft: draft }))}
-                  onAddCompany={(newComp) => {
+                  onAddCompany={(newComp, initialSchedule) => {
                     setDb((prev) => {
+                      const nowMs = Date.now();
+                      const nowLabel = formatNowLabel();
                       const nextId =
                         prev.b2bCompanies.reduce((m, c) => Math.max(m, c.id), 0) + 1;
                       const created: B2bCompany = {
                         ...newComp,
                         id: nextId,
                         createdAt: 'Baru saja',
-                        createdAtMs: Date.now(),
+                        createdAtMs: nowMs,
                         activities: newComp.initialCommunicationNote
                           ? [
                               {
@@ -2141,9 +2226,130 @@ export default function MagnumAppShell({
                             ]
                           : [],
                       };
+
+                      let nextSchedules = prev.workSchedules || [];
+                      if (initialSchedule) {
+                        const picUser = prev.users.find(
+                          (u) =>
+                            u.role === 'staff' &&
+                            u.identifier.toUpperCase() ===
+                              initialSchedule.picUsername.toUpperCase()
+                        );
+                        const nextSchedId =
+                          nextSchedules.reduce((m, w) => Math.max(m, w.id), 0) + 1;
+                        const newSched: WorkScheduleItem = {
+                          id: nextSchedId,
+                          scheduleCode: `JDW-2026-${String(nextSchedId).padStart(4, '0')}`,
+                          companyId: nextId,
+                          ptName: created.ptName,
+                          industry: created.industry,
+                          city: created.city,
+                          picUsername: picUser?.identifier || created.assignedStaff,
+                          picFullName:
+                            picUser?.fullName || `Tim ${picUser?.identifier || created.assignedStaff}`,
+                          activityTitle: initialSchedule.activityTitle,
+                          notes: initialSchedule.notes,
+                          scheduledDate: initialSchedule.scheduledDate,
+                          dueDate: initialSchedule.dueDate,
+                          dueTime: initialSchedule.dueTime || '17:00',
+                          deadlineMs: computeDeadlineMsFromIso(
+                            initialSchedule.dueDate,
+                            initialSchedule.dueTime || '17:00'
+                          ),
+                          status: 'Terjadwal',
+                          completedAtMs: null,
+                          createdBy: currentStaffId,
+                          createdAt: nowLabel,
+                          createdAtMs: nowMs,
+                        };
+                        nextSchedules = [newSched, ...nextSchedules];
+                      }
+
                       return {
                         ...prev,
                         b2bCompanies: [created, ...prev.b2bCompanies],
+                        workSchedules: nextSchedules,
+                        workNotifications: syncClientWorkNotifications(
+                          nextSchedules,
+                          prev.workNotifications || [],
+                          nowMs
+                        ),
+                      };
+                    });
+                  }}
+                  onAddWorkSchedule={(payload) => {
+                    setDb((prev) => {
+                      const nowMs = Date.now();
+                      const nowLabel = formatNowLabel();
+                      const comp = prev.b2bCompanies.find((c) => c.id === payload.companyId);
+                      const picUser = prev.users.find(
+                        (u) =>
+                          u.role === 'staff' &&
+                          u.identifier.toUpperCase() === payload.picUsername.toUpperCase()
+                      );
+                      const existingSchedules = prev.workSchedules || [];
+                      const nextSchedId =
+                        existingSchedules.reduce((m, w) => Math.max(m, w.id), 0) + 1;
+                      const createdSched: WorkScheduleItem = {
+                        id: nextSchedId,
+                        scheduleCode: `JDW-2026-${String(nextSchedId).padStart(4, '0')}`,
+                        companyId: payload.companyId,
+                        ptName: comp?.ptName || `Perusahaan #${payload.companyId}`,
+                        industry: comp?.industry || 'B2B Korporasi',
+                        city: comp?.city || 'Indonesia',
+                        picUsername: picUser?.identifier || payload.picUsername,
+                        picFullName:
+                          picUser?.fullName || `Tim ${picUser?.identifier || payload.picUsername}`,
+                        activityTitle: payload.activityTitle,
+                        notes: payload.notes,
+                        scheduledDate: payload.scheduledDate,
+                        dueDate: payload.dueDate,
+                        dueTime: payload.dueTime || '17:00',
+                        deadlineMs: computeDeadlineMsFromIso(
+                          payload.dueDate,
+                          payload.dueTime || '17:00'
+                        ),
+                        status: 'Terjadwal',
+                        completedAtMs: null,
+                        createdBy: currentStaffId,
+                        createdAt: nowLabel,
+                        createdAtMs: nowMs,
+                      };
+                      const nextSchedules = [createdSched, ...existingSchedules];
+                      return {
+                        ...prev,
+                        workSchedules: nextSchedules,
+                        workNotifications: syncClientWorkNotifications(
+                          nextSchedules,
+                          prev.workNotifications || [],
+                          nowMs
+                        ),
+                      };
+                    });
+                  }}
+                  onToggleWorkSchedule={(scheduleId, done) => {
+                    setDb((prev) => {
+                      const nowMs = Date.now();
+                      const nowLabel = formatNowLabel();
+                      const nextSchedules: WorkScheduleItem[] = (prev.workSchedules || []).map(
+                        (w) =>
+                          w.id === scheduleId
+                            ? {
+                                ...w,
+                                status: done ? 'Selesai' : 'Terjadwal',
+                                completedAt: done ? nowLabel : undefined,
+                                completedAtMs: done ? nowMs : null,
+                              }
+                            : w
+                      );
+                      return {
+                        ...prev,
+                        workSchedules: nextSchedules,
+                        workNotifications: syncClientWorkNotifications(
+                          nextSchedules,
+                          prev.workNotifications || [],
+                          nowMs
+                        ),
                       };
                     });
                   }}
@@ -2155,20 +2361,98 @@ export default function MagnumAppShell({
                       ),
                     }));
                   }}
-                  onConvertToCustomer={(id) => {
+                  onConvertToCustomer={(id, approvedAtIso) => {
+                    const isoClean =
+                      approvedAtIso && /^\d{4}-\d{2}-\d{2}$/.test(approvedAtIso.trim())
+                        ? approvedAtIso.trim()
+                        : new Date().toISOString().slice(0, 10);
+                    const [yy, mm, dd] = isoClean.split('-').map(Number);
+                    const ts = Date.parse(`${isoClean}T10:00:00+07:00`);
+                    const formattedDate = new Date(yy, (mm || 1) - 1, dd || 1).toLocaleDateString(
+                      'id-ID',
+                      {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      }
+                    );
                     setDb((prev) => ({
                       ...prev,
-                      b2bCompanies: prev.b2bCompanies.map((c) =>
-                        c.id === id
-                          ? {
-                              ...c,
-                              isCustomer: true,
-                              prospectStatus: 'Approved',
-                              convertedAt: 'Baru saja',
-                              convertedBy: currentStaffId,
-                            }
-                          : c
-                      ),
+                      b2bCompanies: prev.b2bCompanies.map((c) => {
+                        if (c.id !== id) return c;
+                        const nextActId =
+                          c.activities.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+                        return {
+                          ...c,
+                          isCustomer: true,
+                          prospectStatus: 'Approved',
+                          approvedAt: formattedDate,
+                          approvedAtMs: Number.isFinite(ts) ? ts : Date.now(),
+                          convertedAt: formattedDate,
+                          convertedBy: currentStaffId,
+                          activities: [
+                            {
+                              id: nextActId,
+                              activityType: 'Audit',
+                              channel: 'Persetujuan Klien B2B',
+                              summary: `Disetujui menjadi Customer B2B Resmi (Tgl Persetujuan: ${formattedDate})`,
+                              detail: `Dikonversi oleh ${currentStaffId}`,
+                              isFollowUpDone: true,
+                              createdBy: currentStaffId,
+                              createdAt: 'Baru saja',
+                            },
+                            ...c.activities,
+                          ],
+                        };
+                      }),
+                    }));
+                  }}
+                  onAddB2bOrder={(companyId, orderPayload) => {
+                    setDb((prev) => ({
+                      ...prev,
+                      b2bCompanies: prev.b2bCompanies.map((c) => {
+                        if (c.id !== companyId || !c.isCustomer) return c;
+                        const existingOrders = c.orders || [];
+                        const totalExistingAcrossB2b = prev.b2bCompanies.reduce(
+                          (sum, comp) => sum + (comp.orders?.length || 0),
+                          0
+                        );
+                        const nextOrderId =
+                          existingOrders.reduce((m, o) => Math.max(m, o.id), 0) + 1;
+                        const orderNumber = `B2B-2026-${String(
+                          totalExistingAcrossB2b + 1
+                        ).padStart(4, '0')}`;
+                        const nextActId =
+                          c.activities.reduce((m, a) => Math.max(m, a.id), 0) + 1;
+                        return {
+                          ...c,
+                          orders: [
+                            {
+                              ...orderPayload,
+                              id: nextOrderId,
+                              orderNumber,
+                              orderDateMs:
+                                Date.parse(`${orderPayload.orderDate}T10:00:00+07:00`) ||
+                                Date.now(),
+                              createdAt: 'Baru saja',
+                            },
+                            ...existingOrders,
+                          ],
+                          activities: [
+                            {
+                              id: nextActId,
+                              activityType: 'Audit',
+                              channel: 'Pembelian B2B',
+                              summary: `Pembelian ${orderNumber}: ${orderPayload.qty}x ${orderPayload.productName}`,
+                              detail: `Dicatat oleh ${orderPayload.createdBy} (${orderPayload.paymentStatus})`,
+                              isFollowUpDone: true,
+                              createdBy: currentStaffId,
+                              createdAt: 'Baru saja',
+                            },
+                            ...c.activities,
+                          ],
+                        };
+                      }),
                     }));
                   }}
                   onAddActivity={(companyId, act) => {
@@ -2201,36 +2485,6 @@ export default function MagnumAppShell({
                             }
                           : c
                       ),
-                    }));
-                  }}
-                  onAddDiscount={(offer) => {
-                    setDb((prev) => {
-                      const existingList = prev.b2bDiscounts || [];
-                      const nextId = existingList.reduce((m, d) => Math.max(m, d.id), 0) + 1;
-                      const createdOffer: B2bDiscountOffer = {
-                        ...offer,
-                        id: nextId,
-                        createdBy: currentStaffId,
-                        createdAt: 'Baru saja',
-                      };
-                      return {
-                        ...prev,
-                        b2bDiscounts: [createdOffer, ...existingList],
-                      };
-                    });
-                  }}
-                  onUpdateDiscount={(id, patch) => {
-                    setDb((prev) => ({
-                      ...prev,
-                      b2bDiscounts: (prev.b2bDiscounts || []).map((d) =>
-                        d.id === id ? { ...d, ...patch } : d
-                      ),
-                    }));
-                  }}
-                  onDeleteDiscount={(id) => {
-                    setDb((prev) => ({
-                      ...prev,
-                      b2bDiscounts: (prev.b2bDiscounts || []).filter((d) => d.id !== id),
                     }));
                   }}
                   onApplyCompanyDiscount={(companyId, payload) => {
@@ -2521,16 +2775,35 @@ export default function MagnumAppShell({
                             Manajemen Produk & Stok IKEA ({db.products.length})
                           </h3>
                           <p className={`text-[10px] ${t.textSec}`}>
-                            Terhubung real-time dengan Storefront, Order, Analitik, dan Rekomendasi CRM
+                            Stok otomatis acak 10–20 pcs • Terhubung real-time dengan Storefront &amp; CRM
                           </p>
                         </div>
-                        <button
-                          onClick={openAddProductModal}
-                          className="px-3 py-1.5 rounded-xl bg-[#FFDB00] text-[#111111] text-[11px] font-extrabold flex items-center gap-1 shadow-sm"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Tambah Produk
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDb((prev) => ({
+                                ...prev,
+                                products: prev.products.map((item) => ({
+                                  ...item,
+                                  stock: randomStock10To20(),
+                                })),
+                              }));
+                              showToast('Stok semua produk IKEA diacak ulang (10–20 pcs)!');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl border border-[#0058A3]/55 ${t.surface} ${t.primary} text-[11px] font-bold flex items-center gap-1`}
+                          >
+                            <Shuffle className="w-3.5 h-3.5" />
+                            Acak Stok Semua (10–20)
+                          </button>
+                          <button
+                            onClick={openAddProductModal}
+                            className="px-3 py-1.5 rounded-xl bg-[#FFDB00] text-[#111111] text-[11px] font-extrabold flex items-center gap-1 shadow-sm"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Tambah Produk
+                          </button>
+                        </div>
                       </div>
 
                       <label className="glass-search">
@@ -2545,13 +2818,27 @@ export default function MagnumAppShell({
 
                       {showProductForm && (
                         <div className={`p-3.5 rounded-2xl border ${t.border} ${t.surface} space-y-2.5 text-xs`}>
-                          <div className="flex items-center justify-between">
-                            <p className={`font-bold ${t.primary}`}>
-                              {editingProductId !== null ? 'Edit Produk IKEA' : 'Tambah Produk Baru'}
-                            </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowProductForm(false)}
+                                className="p-1 rounded-lg hover:bg-white/10"
+                                title="Kembali"
+                                aria-label="Kembali"
+                              >
+                                <ArrowLeft className="w-4 h-4" />
+                              </button>
+                              <p className={`font-bold ${t.primary}`}>
+                                {editingProductId !== null ? 'Edit Produk IKEA' : 'Tambah Produk Baru'}
+                              </p>
+                            </div>
                             <button
+                              type="button"
                               onClick={() => setShowProductForm(false)}
                               className="p-1 rounded-lg hover:bg-white/10"
+                              title="Kembali / Tutup"
+                              aria-label="Kembali / Tutup"
                             >
                               <X className="w-4 h-4" />
                             </button>
@@ -2594,16 +2881,29 @@ export default function MagnumAppShell({
                               placeholder="Harga (IDR) *"
                               className={`px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
                             />
-                            <input
-                              type="number"
-                              value={prodStock}
-                              onChange={(e) => setProdStock(e.target.value)}
-                              placeholder="Stok"
-                              className={`px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
-                            />
-                            <div className="grid grid-cols-2 gap-1.5">
+                            <div className="flex gap-1.5">
                               <input
                                 type="number"
+                                value={prodStock}
+                                onChange={(e) => setProdStock(e.target.value)}
+                                placeholder="Stok (10-20)"
+                                className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setProdStock(String(randomStock10To20()))}
+                                className="px-2.5 py-2 rounded-xl border border-[#0058A3]/50 bg-[#0058A3]/15 text-[10px] font-bold flex items-center gap-1 shrink-0"
+                                title="Acak Stok 10-20"
+                              >
+                                <Shuffle className="w-3 h-3" />
+                                Acak 10-20
+                              </button>
+                            </div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                max={90}
                                 value={prodPromoDiscount}
                                 onChange={(e) => setProdPromoDiscount(e.target.value)}
                                 placeholder="Diskon %"
@@ -2617,6 +2917,30 @@ export default function MagnumAppShell({
                               />
                             </div>
                           </div>
+                          {(() => {
+                            const rawPrice = Math.max(0, Number(prodPrice) || 0);
+                            const pct = Math.min(90, Math.max(0, Math.round(Number(prodPromoDiscount) || 0)));
+                            const cutAmount = Math.round((rawPrice * pct) / 100);
+                            const netPrice = Math.max(0, rawPrice - cutAmount);
+                            return (
+                              <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceVar} space-y-1`}>
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className={t.textSec}>Harga Normal Barang</span>
+                                  <span className="font-mono">{formatIdr(rawPrice)}</span>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] text-amber-400">
+                                  <span>Potongan Diskon ({pct}%)</span>
+                                  <span className="font-mono">- {formatIdr(cutAmount)}</span>
+                                </div>
+                                <div className="flex items-center justify-between text-xs font-extrabold pt-1 border-t border-white/10">
+                                  <span>Harga Jual Otomatis</span>
+                                  <span className="font-mono text-emerald-400">
+                                    {formatIdr(netPrice)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })()}
                           <input
                             value={prodImage}
                             onChange={(e) => setProdImage(e.target.value)}
@@ -2640,12 +2964,15 @@ export default function MagnumAppShell({
                           </label>
                           <div className="flex justify-end gap-2">
                             <button
+                              type="button"
                               onClick={() => setShowProductForm(false)}
-                              className={`px-3 py-1.5 rounded-xl border ${t.border} text-xs`}
+                              className={`px-3 py-1.5 rounded-xl border ${t.border} text-xs flex items-center gap-1`}
                             >
-                              Batal
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                              Kembali
                             </button>
                             <button
+                              type="button"
                               onClick={handleSaveProduct}
                               className="px-4 py-1.5 rounded-xl bg-[#0058A3] text-white text-xs font-bold"
                             >
@@ -2686,8 +3013,20 @@ export default function MagnumAppShell({
                                 <p className="text-xs font-bold truncate">{p.name}</p>
                               </div>
                               <p className={`text-[10px] ${t.textSec} truncate`}>
-                                {p.category} • {p.sku} • {formatIdr(p.price)}
-                                {p.promoDiscount > 0 ? ` (-${p.promoDiscount}%)` : ''} • Terjual {p.totalSold}
+                                {p.category} • {p.sku} •{' '}
+                                {p.promoDiscount > 0 ? (
+                                  <>
+                                    <span className="line-through opacity-60 mr-1">
+                                      {formatIdr(p.price)}
+                                    </span>
+                                    <span className="text-emerald-400 font-bold">
+                                      {formatIdr(getEffectivePrice(p))} (-{p.promoDiscount}%)
+                                    </span>
+                                  </>
+                                ) : (
+                                  formatIdr(p.price)
+                                )}{' '}
+                                • Terjual {p.totalSold}
                               </p>
                               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                 <button
@@ -2722,6 +3061,23 @@ export default function MagnumAppShell({
                                   className={`px-2 py-0.5 rounded border ${t.border} text-[10px]`}
                                 >
                                   +10 Stok
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextStock = randomStock10To20();
+                                    setDb((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id ? { ...item, stock: nextStock } : item
+                                      ),
+                                    }));
+                                    showToast(`Stok ${p.name} diacak -> ${nextStock} pcs`);
+                                  }}
+                                  className={`px-2 py-0.5 rounded border border-[#0058A3]/45 text-[10px] font-semibold flex items-center gap-1 ${t.primary}`}
+                                >
+                                  <Shuffle className="w-2.5 h-2.5" />
+                                  Acak 10-20
                                 </button>
                                 <button
                                   onClick={() => openEditProductModal(p)}
@@ -2818,7 +3174,7 @@ export default function MagnumAppShell({
                 role="tablist"
                 ariaLabel="Navigasi CRM B2B"
                 refract
-                className="pointer-events-auto glass-tabs grid grid-cols-6 flex-1 max-w-xl p-1 rounded-full"
+                className="pointer-events-auto glass-tabs grid grid-cols-5 flex-1 max-w-xl p-1 rounded-full"
               >
                 {tabOrders.b2b.map((navId) => {
                   const meta = crmTabMetaMap[navId];
@@ -2833,11 +3189,23 @@ export default function MagnumAppShell({
                       role="tab"
                       aria-selected={active}
                       onClick={() => setB2bTab(navId)}
-                      className={`glass-tabs__tab flex flex-col items-center py-1 px-0.5 rounded-full text-[9.5px] whitespace-nowrap ${
+                      className={`glass-tabs__tab relative flex flex-col items-center py-1 px-0.5 rounded-full text-[9.5px] whitespace-nowrap ${
                         active ? activeTone : `font-medium ${t.textSec}`
                       }`}
                     >
                       <Icon className="w-4 h-4 mb-0.5" active={active} variant={crmIconVariant} />
+                      {navId === 'followups' &&
+                        (overdueWorkScheduleCount > 0 || openWorkScheduleCount > 0) && (
+                          <span
+                            className={`absolute top-0.5 right-1.5 min-w-[13px] h-3.5 px-1 rounded-full text-white text-[8px] font-extrabold flex items-center justify-center ${
+                              overdueWorkScheduleCount > 0 ? 'bg-red-500' : 'bg-[#0058A3]'
+                            }`}
+                          >
+                            {overdueWorkScheduleCount > 0
+                              ? overdueWorkScheduleCount
+                              : openWorkScheduleCount}
+                          </span>
+                        )}
                       {meta.label}
                     </button>
                   );
@@ -2916,7 +3284,7 @@ export default function MagnumAppShell({
       {inCrmArea && (effectiveRole === 'guest' || effectiveRole === 'customer') && (
         <>
           {effectiveRole === 'guest' ? (
-            <div className="relative z-10 flex-1 overflow-y-auto p-4">
+            <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-10">
               <div className="max-w-md mx-auto space-y-4">
                 <button
                   onClick={() => onChangeInCrmArea(false)}
@@ -3385,7 +3753,7 @@ export default function MagnumAppShell({
                 onScroll={handleContainerScroll}
                 onTouchStart={portalSwipe.onTouchStart}
                 onTouchEnd={portalSwipe.onTouchEnd}
-                className="relative z-10 flex-1 min-h-0 overflow-y-auto pt-16 pb-24 px-3.5"
+                className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain pt-16 pb-28 px-3.5"
               >
                 <div className="max-w-3xl mx-auto space-y-3">
                   {portalRoute === 'portal_home' && (
@@ -3672,6 +4040,79 @@ export default function MagnumAppShell({
                           Hapus Data Auto-Fill Lokal
                         </button>
                       </div>
+
+                      <div className={`p-3.5 rounded-2xl border ${t.border} ${t.surface} space-y-2.5`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-extrabold">
+                            Data Pembelian di Profil Saya (
+                            {currentCustomerProfile.metrics.customerOrders.length})
+                          </h4>
+                          <span className={`text-[11px] font-mono font-bold ${t.primary}`}>
+                            {formatIdr(currentCustomerProfile.metrics.totalSpendIdr)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+                          <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                            <p className={t.textSec}>Lunas</p>
+                            <p className="font-mono font-bold text-emerald-400">
+                              {currentCustomerProfile.metrics.paidOrderCount} order
+                            </p>
+                          </div>
+                          <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                            <p className={t.textSec}>Menunggu</p>
+                            <p className="font-mono font-bold text-amber-400">
+                              {currentCustomerProfile.metrics.pendingOrderCount} order
+                            </p>
+                          </div>
+                          <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                            <p className={t.textSec}>Terakhir</p>
+                            <p className="font-bold truncate">
+                              {currentCustomerProfile.metrics.customerOrders[0]?.createdAt || '-'}
+                            </p>
+                          </div>
+                        </div>
+                        {currentCustomerProfile.metrics.customerOrders.length === 0 ? (
+                          <p className={`text-[11px] ${t.textSec}`}>
+                            Belum ada pembelian di profil ini. Gunakan tombol &ldquo;Beli
+                            Langsung&rdquo; di Storefront untuk langsung tercatat di profil Anda.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                            {currentCustomerProfile.metrics.customerOrders.map((ord) => (
+                              <div
+                                key={ord.orderNumber}
+                                className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} space-y-1`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={`font-mono font-bold ${t.primary}`}>
+                                    {ord.orderNumber}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                      ord.paymentStatus === 'Lunas'
+                                        ? 'bg-emerald-500/20 text-emerald-400'
+                                        : 'bg-amber-500/20 text-amber-400'
+                                    }`}
+                                  >
+                                    {ord.paymentStatus}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] font-semibold">
+                                  {ord.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+                                </p>
+                                <div className={`flex justify-between text-[10px] ${t.textSec}`}>
+                                  <span>
+                                    {ord.createdAt} • {ord.orderStatus}
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-400">
+                                    {formatIdr(ord.totalAmount)}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -3832,7 +4273,7 @@ export default function MagnumAppShell({
             onScroll={handleContainerScroll}
             onTouchStart={storeSwipe.onTouchStart}
             onTouchEnd={storeSwipe.onTouchEnd}
-            className="relative z-10 flex-1 min-h-0 overflow-y-auto pt-14 pb-20"
+            className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain pt-14 pb-28"
           >
             <div className="max-w-4xl mx-auto">
               {/* HOME */}
@@ -4213,6 +4654,17 @@ export default function MagnumAppShell({
                     <button
                       onClick={() => {
                         addToCart(activeProduct, detailQty);
+                        if (effectiveRole === 'customer') {
+                          const cust = currentCustomerProfile.customer;
+                          if (!checkoutName.trim() && cust.fullName) setCheckoutName(cust.fullName);
+                          if (!checkoutEmail.trim() && cust.email) setCheckoutEmail(cust.email);
+                          if (!checkoutPhone.trim() && cust.phone && cust.phone !== '-')
+                            setCheckoutPhone(cust.phone);
+                          if (!checkoutCity.trim() && cust.city && cust.city !== '-')
+                            setCheckoutCity(cust.city);
+                          if (!checkoutAddress.trim() && cust.address && cust.address !== '-')
+                            setCheckoutAddress(cust.address);
+                        }
                         onChangeStoreRoute('checkout');
                       }}
                       className="glass-btn glass-btn--prominent py-2.5 rounded-xl text-xs"
@@ -4272,6 +4724,13 @@ export default function MagnumAppShell({
               {/* CART */}
               {storeRoute === 'cart' && (
                 <div className="p-3.5 space-y-3">
+                  <button
+                    onClick={() => onChangeStoreRoute('products')}
+                    className={`flex items-center gap-1 text-xs font-semibold ${t.primary}`}
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Kembali ke Katalog
+                  </button>
                   <h2 className="text-base font-bold">Keranjang Belanja ({cartQty})</h2>
                   {cartDetailed.length === 0 ? (
                     <div
@@ -4484,6 +4943,13 @@ export default function MagnumAppShell({
               {/* PAYMENT */}
               {storeRoute === 'payment' && activeOrder && (
                 <div className="p-3.5 space-y-3">
+                  <button
+                    onClick={() => onChangeStoreRoute('orders')}
+                    className={`flex items-center gap-1 text-xs font-semibold ${t.primary}`}
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Kembali ke Daftar Pesanan
+                  </button>
                   <h2 className="text-base font-bold">Pembayaran Pesanan</h2>
                   <div className={`glass-card glass-sheen p-4 rounded-2xl border ${t.border} space-y-2.5`}>
                     <div className="flex justify-between items-center">

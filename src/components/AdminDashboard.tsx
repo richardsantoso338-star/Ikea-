@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  ArrowLeft,
   Award,
   BarChart3,
   Calendar,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Edit3,
@@ -24,12 +27,14 @@ import {
   ANONYMOUS_FEEDBACK_CATEGORIES,
   ANONYMOUS_FEEDBACK_STATUSES,
   AdminEmployeePerformanceResponse,
+  AdminPurchaseInsightsResponse,
   AdminSalesAnalyticsResponse,
   AnonymousFeedbackItem,
   AnonymousFeedbackStatus,
   InternalEmployeeAccount,
   SalesPeriodFilter,
   ThemeTokens,
+  WorkOverdueNotification,
 } from '../types/crm';
 import { formatIdr } from '../data/seedData';
 import { toInputDateValue } from '../utils/analyticsEngine';
@@ -40,9 +45,10 @@ import {
   TremorDonutChart,
   TremorLineChart,
 } from './TremorCharts';
+import { CrmWorkNotifIcon } from './InternalIcons';
 import { GlassIndicatorContainer } from './LiquidGlass';
 
-export type AdminSectionKey = 'sales' | 'employees' | 'performance' | 'feedback';
+export type AdminSectionKey = 'sales' | 'employees' | 'performance' | 'feedback' | 'work_notifs';
 
 interface AdminDashboardProps {
   t: ThemeTokens;
@@ -71,12 +77,22 @@ export default function AdminDashboard({
   // -------------------------------------------------------------------------
   // 1. DATA PENJUALAN STATE
   // -------------------------------------------------------------------------
-  const [salesPeriod, setSalesPeriod] = useState<SalesPeriodFilter>('monthly');
+  const [salesPeriod, setSalesPeriod] = useState<SalesPeriodFilter>('all');
   const [salesCustomStart, setSalesCustomStart] = useState(() =>
     toInputDateValue(Date.now() - 29 * 86400000)
   );
   const [salesCustomEnd, setSalesCustomEnd] = useState(() => toInputDateValue(Date.now()));
   const [salesData, setSalesData] = useState<AdminSalesAnalyticsResponse | null>(null);
+  const [purchaseInsights, setPurchaseInsights] = useState<AdminPurchaseInsightsResponse | null>(
+    null
+  );
+  const [salesViewScope, setSalesViewScope] = useState<'overview' | 'b2c' | 'b2b'>('overview');
+  const [insightSubMode, setInsightSubMode] = useState<'summary' | 'personal'>('summary');
+  const [b2cSearch, setB2cSearch] = useState('');
+  const [selectedB2cCustomerId, setSelectedB2cCustomerId] = useState<number | null>(null);
+  const [b2bSearch, setB2bSearch] = useState('');
+  const [b2bClientFilter, setB2bClientFilter] = useState<'ALL' | 'CLIENT' | 'PROSPECT'>('ALL');
+  const [selectedB2bCompanyId, setSelectedB2bCompanyId] = useState<number | null>(null);
   const [salesLoading, setSalesLoading] = useState(false);
   const [salesSelectedPoint, setSalesSelectedPoint] = useState<number | null>(null);
   const [salesSelectedSlice, setSalesSelectedSlice] = useState<string | null>(null);
@@ -84,12 +100,17 @@ export default function AdminDashboard({
   const loadSales = useCallback(async () => {
     setSalesLoading(true);
     try {
-      const data = await apiClient.getAdminSales({
+      const rangeArgs = {
         period: salesPeriod,
         start: salesPeriod === 'custom' ? salesCustomStart : undefined,
         end: salesPeriod === 'custom' ? salesCustomEnd : undefined,
-      });
+      };
+      const [data, insights] = await Promise.all([
+        apiClient.getAdminSales(rangeArgs),
+        apiClient.getAdminPurchaseInsights(rangeArgs),
+      ]);
       setSalesData(data);
+      setPurchaseInsights(insights);
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Gagal memuat data penjualan.');
     } finally {
@@ -191,7 +212,46 @@ export default function AdminDashboard({
     }
   }, [fbStatusFilter, fbCategoryFilter, fbSearch, onShowToast]);
 
+  // -------------------------------------------------------------------------
+  // 5. NOTIF KHUSUS PEKERJAAN (KETERLAMBATAN JADWAL TIM PIC) STATE
+  // -------------------------------------------------------------------------
+  const [workNotifications, setWorkNotifications] = useState<WorkOverdueNotification[]>([]);
+  const [workNotifOverdueCount, setWorkNotifOverdueCount] = useState(0);
+  const [workNotifUnreadCount, setWorkNotifUnreadCount] = useState(0);
+  const [workNotifSummaryByPic, setWorkNotifSummaryByPic] = useState<
+    Array<{
+      picUsername: string;
+      picFullName: string;
+      overdueCount: number;
+      unreadCount: number;
+    }>
+  >([]);
+  const [workNotifLoading, setWorkNotifLoading] = useState(false);
+  const [workNotifPicFilter, setWorkNotifPicFilter] = useState<string>('ALL');
+  const [workNotifStatusFilter, setWorkNotifStatusFilter] = useState<
+    'ALL' | 'UNREAD' | 'LATE' | 'RESOLVED'
+  >('ALL');
+
+  const loadWorkNotifications = useCallback(async () => {
+    setWorkNotifLoading(true);
+    try {
+      const res = await apiClient.getAdminWorkNotifications();
+      setWorkNotifications(res.notifications);
+      setWorkNotifOverdueCount(res.overdueCount);
+      setWorkNotifUnreadCount(res.unreadCount);
+      setWorkNotifSummaryByPic(res.summaryByPic);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal memuat notif pekerjaan.');
+    } finally {
+      setWorkNotifLoading(false);
+    }
+  }, [onShowToast]);
+
   // Load active section on tab switch or filter changes
+  useEffect(() => {
+    void loadWorkNotifications();
+  }, [loadWorkNotifications]);
+
   useEffect(() => {
     if (activeSection === 'sales') void loadSales();
   }, [activeSection, loadSales]);
@@ -207,6 +267,10 @@ export default function AdminDashboard({
   useEffect(() => {
     if (activeSection === 'feedback') void loadFeedback();
   }, [activeSection, loadFeedback]);
+
+  useEffect(() => {
+    if (activeSection === 'work_notifs') void loadWorkNotifications();
+  }, [activeSection, loadWorkNotifications]);
 
   // Derived filtered employees
   const filteredEmployees = useMemo(() => {
@@ -228,6 +292,50 @@ export default function AdminDashboard({
     () => feedbackList.find((f) => f.id === selectedFeedbackId) || null,
     [feedbackList, selectedFeedbackId]
   );
+
+  const filteredB2cBuyers = useMemo(() => {
+    const list = purchaseInsights?.b2c.customers || [];
+    const q = b2cSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        c.customerCode.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q)
+    );
+  }, [purchaseInsights, b2cSearch]);
+
+  const activeB2cBuyer = useMemo(() => {
+    if (!purchaseInsights) return null;
+    return (
+      purchaseInsights.b2c.customers.find((c) => c.customerId === selectedB2cCustomerId) || null
+    );
+  }, [purchaseInsights, selectedB2cCustomerId]);
+
+  const filteredB2bCompanies = useMemo(() => {
+    const list = purchaseInsights?.b2b.companies || [];
+    const q = b2bSearch.trim().toLowerCase();
+    return list.filter((c) => {
+      if (b2bClientFilter === 'CLIENT' && !c.isCustomer) return false;
+      if (b2bClientFilter === 'PROSPECT' && c.isCustomer) return false;
+      if (!q) return true;
+      return (
+        c.ptName.toLowerCase().includes(q) ||
+        c.brandName.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q) ||
+        c.assignedStaff.toLowerCase().includes(q)
+      );
+    });
+  }, [purchaseInsights, b2bSearch, b2bClientFilter]);
+
+  const activeB2bCompany = useMemo(() => {
+    if (!purchaseInsights) return null;
+    return (
+      purchaseInsights.b2b.companies.find((c) => c.companyId === selectedB2bCompanyId) || null
+    );
+  }, [purchaseInsights, selectedB2bCompanyId]);
 
   // Employee Form Handlers
   const openCreateEmployee = () => {
@@ -349,6 +457,50 @@ export default function AdminDashboard({
     }
   };
 
+  const handleMarkWorkNotifRead = async (id: number) => {
+    try {
+      await apiClient.markWorkNotificationRead(id);
+      await loadWorkNotifications();
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal menandai notif dibaca.');
+    }
+  };
+
+  const handleMarkAllWorkNotifsRead = async () => {
+    try {
+      await apiClient.markAllWorkNotificationsRead();
+      onShowToast('Semua notifikasi pekerjaan ditandai sudah dibaca.');
+      await loadWorkNotifications();
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal menandai semua dibaca.');
+    }
+  };
+
+  const handleResolveWorkSchedule = async (scheduleId: number) => {
+    try {
+      await apiClient.resolveWorkScheduleFromAdmin(scheduleId);
+      onShowToast('Jadwal terlambat ditandai selesai oleh Admin.');
+      await loadWorkNotifications();
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal menyelesaikan jadwal.');
+    }
+  };
+
+  const filteredWorkNotifications = useMemo(() => {
+    return workNotifications.filter((n) => {
+      if (
+        workNotifPicFilter !== 'ALL' &&
+        n.picUsername.toUpperCase() !== workNotifPicFilter.toUpperCase()
+      ) {
+        return false;
+      }
+      if (workNotifStatusFilter === 'UNREAD' && n.isRead) return false;
+      if (workNotifStatusFilter === 'LATE' && n.isResolved) return false;
+      if (workNotifStatusFilter === 'RESOLVED' && !n.isResolved) return false;
+      return true;
+    });
+  }, [workNotifications, workNotifPicFilter, workNotifStatusFilter]);
+
   const navItems: {
     key: AdminSectionKey;
     label: string;
@@ -357,6 +509,7 @@ export default function AdminDashboard({
     { key: 'sales', label: 'Data Penjualan', Icon: TrendingUp },
     { key: 'employees', label: 'Akun Karyawan', Icon: Users },
     { key: 'performance', label: 'Performa Tim', Icon: BarChart3 },
+    { key: 'work_notifs', label: 'Notif Pekerjaan', Icon: CrmWorkNotifIcon },
     { key: 'feedback', label: 'Masukan Anonim', Icon: MessageSquareText },
   ];
 
@@ -370,7 +523,7 @@ export default function AdminDashboard({
 
   return (
     <div className="space-y-4">
-      {/* Admin Identity Header + Exclusive 4-Function Switcher */}
+      {/* Admin Identity Header + Exclusive 5-Function Switcher */}
       <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -382,7 +535,7 @@ export default function AdminDashboard({
             </h2>
           </div>
           <span className={`text-[11px] font-mono tabular-nums ${t.textSec}`}>
-            4 Modul Eksklusif Admin
+            5 Modul Eksklusif Admin
           </span>
         </div>
 
@@ -391,7 +544,7 @@ export default function AdminDashboard({
           onSelectKey={(k) => setActiveSection(k as AdminSectionKey)}
           role="tablist"
           ariaLabel="Menu Utama Admin Dashboard"
-          className="glass-segmented grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl"
+          className="glass-segmented grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 rounded-xl"
         >
           {navItems.map(({ key, label, Icon }) => {
             const active = activeSection === key;
@@ -403,16 +556,40 @@ export default function AdminDashboard({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveSection(key)}
-                className={`glass-segmented__option py-2 px-2 rounded-lg text-[11px] flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`glass-segmented__option relative py-2 px-2 rounded-lg text-[11px] flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                   active ? `font-extrabold ${t.primary}` : `font-semibold ${t.textSec}`
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{label}</span>
+                {key === 'work_notifs' && workNotifUnreadCount > 0 && (
+                  <span className="min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-extrabold flex items-center justify-center">
+                    {workNotifUnreadCount}
+                  </span>
+                )}
               </button>
             );
           })}
         </GlassIndicatorContainer>
+
+        {workNotifOverdueCount > 0 && activeSection !== 'work_notifs' && (
+          <button
+            type="button"
+            onClick={() => setActiveSection('work_notifs')}
+            className="w-full p-2.5 rounded-xl border border-red-500/45 bg-red-500/10 flex items-center justify-between gap-2 text-left hover:bg-red-500/15 transition-colors"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <span className="text-[11px] font-bold text-red-300 truncate">
+                {workNotifOverdueCount} jadwal pekerjaan Tim PIC melewati batas waktu! Klik untuk
+                buka Notif Khusus Pekerjaan.
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded-lg bg-red-500 text-white text-[9.5px] font-extrabold shrink-0">
+              Lihat ({workNotifUnreadCount} baru)
+            </span>
+          </button>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -444,9 +621,10 @@ export default function AdminDashboard({
               </div>
             </div>
 
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
               {(
                 [
+                  { id: 'all', label: 'Semua' },
                   { id: 'daily', label: 'Harian' },
                   { id: 'weekly', label: 'Mingguan' },
                   { id: 'monthly', label: 'Bulanan' },
@@ -496,10 +674,67 @@ export default function AdminDashboard({
                 </label>
               </div>
             )}
+
+            {/* Admin Purchase Insights Scope Switcher */}
+            <div className="pt-1 border-t border-white/10 space-y-2">
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'overview', label: 'Ringkasan Penjualan' },
+                    { id: 'b2c', label: 'Pembelian B2C' },
+                    { id: 'b2b', label: 'Pembelian B2B (PT)' },
+                  ] as const
+                ).map((scope) => (
+                  <button
+                    key={scope.id}
+                    type="button"
+                    onClick={() => {
+                      setSalesViewScope(scope.id);
+                      setSalesSelectedPoint(null);
+                      setSalesSelectedSlice(null);
+                    }}
+                    className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border transition-colors ${
+                      salesViewScope === scope.id
+                        ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                        : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                    }`}
+                  >
+                    {scope.label}
+                  </button>
+                ))}
+              </div>
+
+              {salesViewScope !== 'overview' && (
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setInsightSubMode('summary')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border ${
+                      insightSubMode === 'summary'
+                        ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                        : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                    }`}
+                  >
+                    Ringkasan &amp; Grafik {salesViewScope.toUpperCase()}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInsightSubMode('personal')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border ${
+                      insightSubMode === 'personal'
+                        ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                        : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                    }`}
+                  >
+                    Personal (Per {salesViewScope === 'b2c' ? 'Pembeli' : 'Perusahaan'})
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Primary KPI Summary Cards */}
-          {salesData && (
+          {/* Primary KPI Summary Cards (Overview Mode) */}
+          {salesViewScope === 'overview' && salesData && (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
@@ -740,6 +975,1079 @@ export default function AdminDashboard({
               </div>
             </>
           )}
+
+          {/* B2C PURCHASE ANALYTICS: RINGKASAN OR PERSONAL */}
+          {salesViewScope === 'b2c' && purchaseInsights && (
+            <div className="space-y-3">
+              {insightSubMode === 'summary' ? (
+                <>
+                  {/* Registered B2C Customer Selector Bar */}
+                  <div className={`glass-surface p-3 rounded-2xl border ${t.border} space-y-2`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className={`text-[10px] font-bold uppercase tracking-wider ${t.primary}`}>
+                          Pilih Pelanggan B2C Terdaftar — Grafik Mandiri ({purchaseInsights.b2c.customers.length} Akun)
+                        </p>
+                        <p className={`text-[10px] ${t.textSec}`}>
+                          Klik salah satu pembeli (misal: Budi Santoso) untuk melihat grafik &amp; metrik mandirinya
+                        </p>
+                      </div>
+                      {activeB2cBuyer && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedB2cCustomerId(null);
+                            setSalesSelectedPoint(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${t.border} ${t.surfaceVar}`}
+                        >
+                          Semua Pembeli
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedB2cCustomerId(null);
+                          setSalesSelectedPoint(null);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                          selectedB2cCustomerId === null
+                            ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                            : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                        }`}
+                      >
+                        Semua Pembeli B2C
+                      </button>
+                      {purchaseInsights.b2c.customers.map((cust) => {
+                        const active = selectedB2cCustomerId === cust.customerId;
+                        return (
+                          <button
+                            key={cust.customerId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedB2cCustomerId(active ? null : cust.customerId);
+                              setSalesSelectedPoint(null);
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                              active
+                                ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                                : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                            }`}
+                          >
+                            {cust.fullName} ({cust.totalOrders}x)
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {activeB2cBuyer ? (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Pelanggan Terpilih
+                          </span>
+                          <p className="text-sm font-extrabold mt-1 truncate">
+                            {activeB2cBuyer.fullName}
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            {activeB2cBuyer.city} · {activeB2cBuyer.loyaltyTier}
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Order Lunas / Pending
+                          </span>
+                          <p className="text-base font-extrabold font-mono tabular-nums mt-1">
+                            {activeB2cBuyer.paidOrders} /{' '}
+                            <span className="text-amber-400">{activeB2cBuyer.pendingOrders}</span>
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            Total {activeB2cBuyer.totalOrders} pesanan
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Unit Dibeli
+                          </span>
+                          <p className="text-base font-extrabold font-mono tabular-nums mt-1">
+                            {activeB2cBuyer.totalUnits} pcs
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            Terakhir: {activeB2cBuyer.lastOrderAt}
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Total Belanja Lunas
+                          </span>
+                          <p className={`text-sm font-extrabold font-mono tabular-nums mt-1 ${t.primary}`}>
+                            {formatIdr(activeB2cBuyer.totalPaidSpendIdr)}
+                          </p>
+                          <p className="text-[10px] text-amber-400 font-mono tabular-nums">
+                            Pending: {formatIdr(activeB2cBuyer.pendingSpendIdr)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                        <h3 className="text-xs font-bold">
+                          Tren Belanja Mandiri: {activeB2cBuyer.fullName} ({purchaseInsights.rangeLabel})
+                        </h3>
+                        <TremorLineChart
+                          t={t}
+                          data={(activeB2cBuyer.trendSeries || []).map((pt) => ({
+                            label: pt.label,
+                            value: pt.revenue,
+                            secondaryValue: pt.ordersCount,
+                          }))}
+                          selectedIndex={salesSelectedPoint}
+                          onSelectPoint={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                          primaryLabel="Belanja Lunas (IDR)"
+                          secondaryLabel="Jumlah Pesanan"
+                          primaryColor="#FFDB00"
+                          secondaryColor="#38BDF8"
+                          valueFormatter={formatIdr}
+                        />
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                        <h3 className="text-xs font-bold">
+                          Volume Pesanan &amp; Unit: {activeB2cBuyer.fullName}
+                        </h3>
+                        <TremorBarChart
+                          t={t}
+                          data={(activeB2cBuyer.trendSeries || []).map((pt) => ({
+                            label: pt.label,
+                            value: pt.ordersCount,
+                            secondaryValue: pt.unitsSold,
+                          }))}
+                          selectedIndex={salesSelectedPoint}
+                          onSelectBar={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                          primaryLabel="Jumlah Pesanan"
+                          secondaryLabel="Unit Dibeli"
+                          primaryColor="#0058A3"
+                          secondaryColor="#FFDB00"
+                        />
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2`}>
+                        <h3 className="text-xs font-bold">
+                          Daftar Transaksi {activeB2cBuyer.fullName} ({activeB2cBuyer.orders.length})
+                        </h3>
+                        {activeB2cBuyer.orders.length === 0 ? (
+                          <ChartEmptyState
+                            t={t}
+                            message={`Belum ada transaksi pada periode ini untuk ${activeB2cBuyer.fullName}.`}
+                          />
+                        ) : (
+                          <div className="space-y-1.5">
+                            {activeB2cBuyer.orders.map((ord) => (
+                              <div
+                                key={ord.orderNumber}
+                                className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} flex items-center justify-between gap-2 text-xs`}
+                              >
+                                <div className="min-w-0">
+                                  <p className={`font-mono font-bold ${t.primary}`}>
+                                    {ord.orderNumber} · {ord.paymentStatus}
+                                  </p>
+                                  <p className="font-semibold truncate">
+                                    {ord.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+                                  </p>
+                                  <p className={`text-[10px] ${t.textSec}`}>
+                                    {ord.createdAt} • {ord.paymentMethod} • {ord.orderStatus}
+                                  </p>
+                                </div>
+                                <span className="font-mono font-extrabold tabular-nums text-emerald-400 shrink-0">
+                                  {formatIdr(ord.totalAmount)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Pembeli B2C Aktif
+                          </span>
+                          <p className="text-base font-extrabold font-mono mt-1">
+                            {purchaseInsights.b2c.summary.activeBuyersCount} /{' '}
+                            {purchaseInsights.b2c.summary.totalCustomers}
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>Pelanggan terdaftar</p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Order Lunas / Pending
+                          </span>
+                          <p className="text-base font-extrabold font-mono mt-1">
+                            {purchaseInsights.b2c.summary.paidOrders} /{' '}
+                            <span className="text-amber-400">
+                              {purchaseInsights.b2c.summary.pendingOrders}
+                            </span>
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            Total {purchaseInsights.b2c.summary.totalOrders} pesanan
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Unit Terjual (B2C)
+                          </span>
+                          <p className="text-base font-extrabold font-mono mt-1">
+                            {purchaseInsights.b2c.summary.totalUnits} pcs
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>{purchaseInsights.rangeLabel}</p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Total Belanja Lunas
+                          </span>
+                          <p className={`text-sm font-extrabold font-mono mt-1 ${t.primary}`}>
+                            {formatIdr(purchaseInsights.b2c.summary.totalPaidSpendIdr)}
+                          </p>
+                          <p className="text-[10px] text-amber-400 font-mono">
+                            Pending: {formatIdr(purchaseInsights.b2c.summary.totalPendingSpendIdr)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                        <h3 className="text-xs font-bold">
+                          Tren Pembelian Pelanggan B2C ({purchaseInsights.rangeLabel})
+                        </h3>
+                        <TremorLineChart
+                          t={t}
+                          data={purchaseInsights.b2c.trendSeries.map((pt) => ({
+                            label: pt.label,
+                            value: pt.revenue,
+                            secondaryValue: pt.ordersCount,
+                          }))}
+                          selectedIndex={salesSelectedPoint}
+                          onSelectPoint={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                          primaryLabel="Belanja B2C (IDR)"
+                          secondaryLabel="Jumlah Pesanan"
+                          primaryColor="#FFDB00"
+                          secondaryColor="#38BDF8"
+                          valueFormatter={formatIdr}
+                        />
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                        <h3 className="text-xs font-bold">
+                          Top Pembeli B2C (Frekuensi Pesanan &amp; Unit — Klik batang untuk lihat grafik mandiri)
+                        </h3>
+                        {purchaseInsights.b2c.customers.length === 0 ? (
+                          <ChartEmptyState t={t} message="Belum ada data pembeli B2C pada periode ini." />
+                        ) : (
+                          <TremorBarChart
+                            t={t}
+                            data={purchaseInsights.b2c.customers.slice(0, 8).map((c) => ({
+                              label: c.fullName.split(' ')[0] || c.customerCode,
+                              value: c.totalOrders,
+                              secondaryValue: c.totalUnits,
+                            }))}
+                            selectedIndex={salesSelectedPoint}
+                            onSelectBar={(idx) => {
+                              const picked = purchaseInsights.b2c.customers[idx];
+                              if (picked) {
+                                setSelectedB2cCustomerId(picked.customerId);
+                                setSalesSelectedPoint(null);
+                              }
+                            }}
+                            primaryLabel="Jumlah Pesanan"
+                            secondaryLabel="Unit Dibeli"
+                            primaryColor="#0058A3"
+                            secondaryColor="#FFDB00"
+                          />
+                        )}
+                      </div>
+                    </>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <div className={`glass-surface p-3 rounded-2xl border ${t.border}`}>
+                    <label className="glass-search w-full">
+                      <Search className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                      <input
+                        value={b2cSearch}
+                        onChange={(e) => setB2cSearch(e.target.value)}
+                        placeholder="Cari pembeli B2C (misal: Budi Santoso, email, kode, kota)..."
+                        className="glass-search__input"
+                      />
+                    </label>
+                  </div>
+
+                  {activeB2cBuyer && (
+                    <div className={`glass-card p-3.5 rounded-2xl border border-[#FFDB00] space-y-2.5 text-xs`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedB2cCustomerId(null)}
+                            className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                            title="Kembali"
+                          >
+                            <ArrowLeft className="w-4 h-4" />
+                          </button>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-extrabold truncate">
+                              {activeB2cBuyer.fullName}
+                            </h4>
+                            <p className={`text-[10px] ${t.textSec}`}>
+                              {activeB2cBuyer.customerCode} • {activeB2cBuyer.city} •{' '}
+                              {activeB2cBuyer.loyaltyTier}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedB2cCustomerId(null)}
+                          className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Sudah Pesan</p>
+                          <p className="font-mono font-extrabold">
+                            {activeB2cBuyer.totalOrders}x ({activeB2cBuyer.totalUnits} pcs)
+                          </p>
+                        </div>
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Order Lunas</p>
+                          <p className="font-mono font-extrabold text-emerald-400">
+                            {activeB2cBuyer.paidOrders} order
+                          </p>
+                        </div>
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Total Belanja Lunas</p>
+                          <p className={`font-mono font-extrabold ${t.primary}`}>
+                            {formatIdr(activeB2cBuyer.totalPaidSpendIdr)}
+                          </p>
+                        </div>
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Pembelian Terakhir</p>
+                          <p className="font-bold truncate">{activeB2cBuyer.lastOrderAt}</p>
+                        </div>
+                      </div>
+
+                      <div className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
+                        <p className="text-[11px] font-bold">
+                          Grafik Belanja Personal: {activeB2cBuyer.fullName}
+                        </p>
+                        <TremorLineChart
+                          t={t}
+                          data={(activeB2cBuyer.trendSeries || []).map((pt) => ({
+                            label: pt.label,
+                            value: pt.revenue,
+                            secondaryValue: pt.ordersCount,
+                          }))}
+                          selectedIndex={salesSelectedPoint}
+                          onSelectPoint={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                          primaryLabel="Belanja (IDR)"
+                          secondaryLabel="Pesanan"
+                          primaryColor="#FFDB00"
+                          secondaryColor="#38BDF8"
+                          valueFormatter={formatIdr}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                        {activeB2cBuyer.orders.length === 0 ? (
+                          <p className={`text-[11px] ${t.textSec}`}>
+                            Belum ada transaksi pada periode ini untuk {activeB2cBuyer.fullName}.
+                          </p>
+                        ) : (
+                          activeB2cBuyer.orders.map((ord) => (
+                            <div
+                              key={ord.orderNumber}
+                              className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} space-y-1`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`font-mono font-bold ${t.primary}`}>
+                                  {ord.orderNumber}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold ${
+                                    ord.paymentStatus === 'Lunas'
+                                      ? 'bg-emerald-500/20 text-emerald-400'
+                                      : 'bg-amber-500/20 text-amber-400'
+                                  }`}
+                                >
+                                  {ord.paymentStatus}
+                                </span>
+                              </div>
+                              <p className="font-semibold">
+                                {ord.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+                              </p>
+                              <div className={`flex justify-between text-[10px] ${t.textSec}`}>
+                                <span>
+                                  {ord.createdAt} • {ord.paymentMethod} • {ord.orderStatus}
+                                </span>
+                                <span className="font-mono font-bold text-emerald-400">
+                                  {formatIdr(ord.totalAmount)}
+                                </span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {filteredB2cBuyers.length === 0 ? (
+                      <ChartEmptyState
+                        t={t}
+                        message="Tidak ada pembeli B2C yang cocok dengan pencarian."
+                      />
+                    ) : (
+                      filteredB2cBuyers.map((buyer) => (
+                        <button
+                          key={buyer.customerId}
+                          type="button"
+                          onClick={() => setSelectedB2cCustomerId(buyer.customerId)}
+                          className={`w-full text-left glass-card p-3 rounded-2xl border transition-colors ${
+                            selectedB2cCustomerId === buyer.customerId
+                              ? 'border-[#FFDB00]'
+                              : t.border
+                          } flex items-center justify-between gap-2 text-xs`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-extrabold truncate">{buyer.fullName}</p>
+                            <p className={`text-[10px] truncate ${t.textSec}`}>
+                              {buyer.customerCode} • {buyer.city} • {buyer.loyaltyTier}
+                            </p>
+                            <p className={`text-[10px] mt-0.5 ${t.textSec}`}>
+                              {buyer.totalOrders} pesanan ({buyer.paidOrders} lunas,{' '}
+                              {buyer.pendingOrders} pending) • {buyer.totalUnits} unit
+                            </p>
+                          </div>
+                          <div className="text-right font-mono shrink-0">
+                            <p className={`font-extrabold ${t.primary}`}>
+                              {formatIdr(buyer.totalPaidSpendIdr)}
+                            </p>
+                            {buyer.pendingSpendIdr > 0 && (
+                              <p className="text-[10px] text-amber-400">
+                                Pending {formatIdr(buyer.pendingSpendIdr)}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* B2B COMPANY PURCHASE ANALYTICS: RINGKASAN OR PERSONAL (ADMIN ONLY) */}
+          {salesViewScope === 'b2b' && purchaseInsights && (
+            <div className="space-y-3">
+              {insightSubMode === 'summary' ? (
+                <>
+                  {/* Registered B2B Company Selector Bar */}
+                  <div className={`glass-surface p-3 rounded-2xl border ${t.border} space-y-2.5`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className={`text-[10px] font-bold uppercase tracking-wider ${t.primary}`}>
+                          Pilih Perusahaan Terdaftar — Grafik Mandiri ({purchaseInsights.b2b.companies.length} PT)
+                        </p>
+                        <p className={`text-[10px] ${t.textSec}`}>
+                          Klik salah satu perusahaan terdaftar untuk melihat grafik pembelian &amp; transaksi mandirinya
+                        </p>
+                      </div>
+                      {activeB2bCompany && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedB2bCompanyId(null);
+                            setSalesSelectedPoint(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${t.border} ${t.surfaceVar}`}
+                        >
+                          Semua Perusahaan
+                        </button>
+                      )}
+                    </div>
+                    <label className="glass-search w-full">
+                      <Search className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                      <input
+                        value={b2bSearch}
+                        onChange={(e) => setB2bSearch(e.target.value)}
+                        placeholder="Filter cepat nama PT atau bidang industri..."
+                        className="glass-search__input"
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedB2bCompanyId(null);
+                          setSalesSelectedPoint(null);
+                          setSalesSelectedSlice(null);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                          selectedB2bCompanyId === null
+                            ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                            : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                        }`}
+                      >
+                        Semua Perusahaan (Gabungan)
+                      </button>
+                      {purchaseInsights.b2b.companies
+                        .filter((c) => {
+                          const q = b2bSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            c.ptName.toLowerCase().includes(q) ||
+                            c.industry.toLowerCase().includes(q) ||
+                            c.city.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((comp) => {
+                          const active = selectedB2bCompanyId === comp.companyId;
+                          return (
+                            <button
+                              key={comp.companyId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedB2bCompanyId(active ? null : comp.companyId);
+                                setSalesSelectedPoint(null);
+                                setSalesSelectedSlice(null);
+                              }}
+                              className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                                active
+                                  ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                                  : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                              }`}
+                            >
+                              {comp.ptName} · {comp.industry} ({comp.orderCount}x)
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {activeB2bCompany ? (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Perusahaan Terpilih
+                          </span>
+                          <p className="text-xs sm:text-sm font-extrabold mt-1 truncate">
+                            {activeB2bCompany.ptName}
+                          </p>
+                          <p className={`text-[10px] ${t.textSec} truncate`}>
+                            {activeB2bCompany.industry} ·{' '}
+                            {activeB2bCompany.isCustomer
+                              ? `Klien (${activeB2bCompany.approvedAt || 'Resmi'})`
+                              : activeB2bCompany.prospectStatus}
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Frekuensi &amp; Unit
+                          </span>
+                          <p className="text-base font-extrabold font-mono tabular-nums mt-1">
+                            {activeB2bCompany.orderCount}x pesan
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            {activeB2bCompany.totalUnits} unit furnitur
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Belanja Net B2B
+                          </span>
+                          <p className={`text-sm font-extrabold font-mono tabular-nums mt-1 ${t.primary}`}>
+                            {formatIdr(activeB2bCompany.totalNetIdr)}
+                          </p>
+                          <p className={`text-[10px] font-mono tabular-nums ${t.textSec}`}>
+                            Bruto: {formatIdr(activeB2bCompany.totalGrossIdr)}
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Hemat Diskon B2B
+                          </span>
+                          <p className="text-sm font-extrabold font-mono tabular-nums text-emerald-400 mt-1">
+                            {formatIdr(activeB2bCompany.totalDiscountSavedIdr)}
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            Order akhir: {activeB2bCompany.lastOrderDate}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                          <h3 className="text-xs font-bold">
+                            Tren Pembelian Mandiri: {activeB2bCompany.ptName}
+                          </h3>
+                          <TremorLineChart
+                            t={t}
+                            data={(activeB2bCompany.trendSeries || []).map((pt) => ({
+                              label: pt.label,
+                              value: pt.netRevenue,
+                              secondaryValue: pt.ordersCount,
+                            }))}
+                            selectedIndex={salesSelectedPoint}
+                            onSelectPoint={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                            primaryLabel="Nilai Net (IDR)"
+                            secondaryLabel="Pesanan B2B"
+                            primaryColor="#34D399"
+                            secondaryColor="#FFDB00"
+                            valueFormatter={formatIdr}
+                          />
+                        </div>
+
+                        <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                          <h3 className="text-xs font-bold">
+                            Unit per Produk: {activeB2bCompany.ptName}
+                          </h3>
+                          {activeB2bCompany.orders.length === 0 ? (
+                            <ChartEmptyState
+                              t={t}
+                              message={
+                                activeB2bCompany.isCustomer
+                                  ? 'Belum ada pesanan B2B tercatat pada periode ini.'
+                                  : `Perusahaan masih berstatus Prospek (${activeB2bCompany.prospectStatus}), estimasi ${formatIdr(activeB2bCompany.estimatedValueIdr)}.`
+                              }
+                            />
+                          ) : (
+                            <TremorBarChart
+                              t={t}
+                              data={(() => {
+                                const byProd = new Map<string, { qty: number; orders: number }>();
+                                activeB2bCompany.orders.forEach((o) => {
+                                  const prev = byProd.get(o.productName) || { qty: 0, orders: 0 };
+                                  prev.qty += o.qty || 0;
+                                  prev.orders += 1;
+                                  byProd.set(o.productName, prev);
+                                });
+                                return Array.from(byProd.entries()).map(([name, val]) => ({
+                                  label: name.slice(0, 14),
+                                  value: val.qty,
+                                  secondaryValue: val.orders,
+                                }));
+                              })()}
+                              selectedIndex={salesSelectedPoint}
+                              onSelectBar={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                              primaryLabel="Total Unit"
+                              secondaryLabel="Jumlah PO"
+                              primaryColor="#FFDB00"
+                              secondaryColor="#0058A3"
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2`}>
+                        <h3 className="text-xs font-bold">
+                          Riwayat Transaksi {activeB2bCompany.ptName} ({activeB2bCompany.orders.length})
+                        </h3>
+                        {activeB2bCompany.orders.length === 0 ? (
+                          <p className={`text-[11px] ${t.textSec}`}>
+                            {activeB2bCompany.isCustomer
+                              ? 'Belum ada transaksi pada rentang waktu ini.'
+                              : `Prospek ${activeB2bCompany.prospectStatus} · Estimasi proyek ${formatIdr(activeB2bCompany.estimatedValueIdr)}.`}
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {activeB2bCompany.orders.map((ord) => (
+                              <div
+                                key={ord.id}
+                                className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} flex items-center justify-between gap-2 text-xs`}
+                              >
+                                <div className="min-w-0">
+                                  <p className={`font-mono font-bold ${t.primary}`}>
+                                    {ord.orderNumber} · {ord.paymentStatus}
+                                  </p>
+                                  <p className="font-semibold truncate">
+                                    {ord.qty}x {ord.productName}
+                                  </p>
+                                  <p className={`text-[10px] ${t.textSec}`}>
+                                    {ord.orderDate} • dicatat oleh {ord.createdBy}
+                                  </p>
+                                </div>
+                                <span className="font-mono font-extrabold tabular-nums text-emerald-400 shrink-0">
+                                  Net {formatIdr(ord.netAmountIdr)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Klien B2B Resmi
+                          </span>
+                          <p className="text-base font-extrabold font-mono text-emerald-400 mt-1">
+                            {purchaseInsights.b2b.summary.totalApprovedClients} PT
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            {purchaseInsights.b2b.summary.totalProspects} prospek aktif
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Total Pesanan B2B
+                          </span>
+                          <p className="text-base font-extrabold font-mono mt-1">
+                            {purchaseInsights.b2b.summary.totalB2bOrders}x pesan
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            {purchaseInsights.b2b.summary.totalUnits} unit furnitur
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Total Belanja Net B2B
+                          </span>
+                          <p className={`text-sm font-extrabold font-mono mt-1 ${t.primary}`}>
+                            {formatIdr(purchaseInsights.b2b.summary.totalNetIdr)}
+                          </p>
+                          <p className={`text-[10px] font-mono ${t.textSec}`}>
+                            Bruto: {formatIdr(purchaseInsights.b2b.summary.totalGrossIdr)}
+                          </p>
+                        </div>
+                        <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+                          <span className={`text-[10px] font-semibold ${t.textSec}`}>
+                            Total Hemat Diskon
+                          </span>
+                          <p className="text-sm font-extrabold font-mono text-emerald-400 mt-1">
+                            {formatIdr(purchaseInsights.b2b.summary.totalDiscountSavedIdr)}
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            {purchaseInsights.b2b.summary.paidOrTerminOrders} order Lunas/Termin
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                        <h3 className="text-xs font-bold">
+                          Berapa Kali Perusahaan Memesan (Frekuensi Order Klien B2B — Klik batang untuk lihat grafik mandiri)
+                        </h3>
+                        {purchaseInsights.b2b.companies.filter((c) => c.isCustomer).length === 0 ? (
+                          <ChartEmptyState t={t} message="Belum ada klien B2B resmi tercatat." />
+                        ) : (
+                          <TremorBarChart
+                            t={t}
+                            data={purchaseInsights.b2b.companies
+                              .filter((c) => c.isCustomer)
+                              .slice(0, 10)
+                              .map((c) => ({
+                                label: c.ptName.replace(/^(PT|CV|RS)\s+/i, '').slice(0, 11),
+                                value: c.orderCount,
+                                secondaryValue: c.totalUnits,
+                              }))}
+                            selectedIndex={salesSelectedPoint}
+                            onSelectBar={(idx) => {
+                              const clients = purchaseInsights.b2b.companies.filter((c) => c.isCustomer);
+                              if (clients[idx]) {
+                                setSelectedB2bCompanyId(clients[idx].companyId);
+                                setSalesSelectedPoint(null);
+                              }
+                            }}
+                            primaryLabel="Frekuensi Pesanan (kali)"
+                            secondaryLabel="Total Unit"
+                            primaryColor="#FFDB00"
+                            secondaryColor="#0058A3"
+                          />
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                          <h3 className="text-xs font-bold">Tren Pembelian Net B2B ({purchaseInsights.rangeLabel})</h3>
+                          <TremorLineChart
+                            t={t}
+                            data={purchaseInsights.b2b.trendSeries.map((pt) => ({
+                              label: pt.label,
+                              value: pt.netRevenue,
+                              secondaryValue: pt.ordersCount,
+                            }))}
+                            selectedIndex={salesSelectedPoint}
+                            onSelectPoint={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                            primaryLabel="Nilai Net (IDR)"
+                            secondaryLabel="Pesanan B2B"
+                            primaryColor="#34D399"
+                            secondaryColor="#FFDB00"
+                            valueFormatter={formatIdr}
+                          />
+                        </div>
+
+                        <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                          <h3 className="text-xs font-bold">Porsi Pembelian per Perusahaan</h3>
+                          <TremorDonutChart
+                            t={t}
+                            slices={purchaseInsights.b2b.companies
+                              .filter((c) => c.totalNetIdr > 0)
+                              .map((c, idx) => ({
+                                key: String(c.companyId),
+                                label: c.ptName,
+                                value: c.totalNetIdr,
+                                color: ['#FFDB00', '#0058A3', '#34D399', '#38BDF8', '#F472B6'][
+                                  idx % 5
+                                ],
+                              }))}
+                            centerLabel="Order B2B"
+                            centerValue={String(purchaseInsights.b2b.summary.totalB2bOrders)}
+                            selectedKey={salesSelectedSlice}
+                            onSelectSlice={(k) => {
+                              const cid = Number(k);
+                              if (Number.isFinite(cid) && cid > 0) {
+                                setSelectedB2bCompanyId(cid);
+                                setSalesSelectedSlice(null);
+                              } else {
+                                setSalesSelectedSlice((p) => (p === k ? null : k));
+                              }
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <div className={`glass-surface p-3 rounded-2xl border ${t.border} space-y-2`}>
+                    <label className="glass-search w-full">
+                      <Search className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                      <input
+                        value={b2bSearch}
+                        onChange={(e) => setB2bSearch(e.target.value)}
+                        placeholder="Cari nama PT, brand, kota, atau staff PIC..."
+                        className="glass-search__input"
+                      />
+                    </label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'ALL', label: 'Semua Perusahaan' },
+                          { id: 'CLIENT', label: 'Klien Resmi' },
+                          { id: 'PROSPECT', label: 'Prospek' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setB2bClientFilter(f.id)}
+                          className={`py-1 px-2 rounded-lg text-[10px] font-bold border ${
+                            b2bClientFilter === f.id
+                              ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                              : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {activeB2bCompany && (
+                    <div className={`glass-card p-3.5 rounded-2xl border border-[#FFDB00] space-y-2.5 text-xs`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedB2bCompanyId(null)}
+                            className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                            title="Kembali"
+                          >
+                            <ArrowLeft className="w-4 h-4" />
+                          </button>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-extrabold truncate">
+                              {activeB2bCompany.ptName}
+                            </h4>
+                            <p className={`text-[10px] ${t.textSec}`}>
+                              {activeB2bCompany.industry} • {activeB2bCompany.city} • Staff:{' '}
+                              {activeB2bCompany.assignedStaff}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedB2bCompanyId(null)}
+                          className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Status &amp; Tgl Disetujui</p>
+                          <p className="font-bold text-emerald-400">
+                            {activeB2bCompany.isCustomer
+                              ? activeB2bCompany.approvedAt || activeB2bCompany.convertedAt || 'Resmi'
+                              : `Prospek (${activeB2bCompany.prospectStatus})`}
+                          </p>
+                        </div>
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Sudah Pesan</p>
+                          <p className="font-mono font-extrabold">
+                            {activeB2bCompany.orderCount} kali ({activeB2bCompany.totalUnits} unit)
+                          </p>
+                        </div>
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Total Belanja Net</p>
+                          <p className={`font-mono font-extrabold ${t.primary}`}>
+                            {formatIdr(activeB2bCompany.totalNetIdr)}
+                          </p>
+                        </div>
+                        <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                          <p className={`text-[10px] ${t.textSec}`}>Hemat Diskon B2B</p>
+                          <p className="font-mono font-extrabold text-emerald-400">
+                            {formatIdr(activeB2bCompany.totalDiscountSavedIdr)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
+                        <p className="text-[11px] font-bold">
+                          Grafik Pembelian Mandiri: {activeB2bCompany.ptName}
+                        </p>
+                        <TremorLineChart
+                          t={t}
+                          data={(activeB2bCompany.trendSeries || []).map((pt) => ({
+                            label: pt.label,
+                            value: pt.netRevenue,
+                            secondaryValue: pt.ordersCount,
+                          }))}
+                          selectedIndex={salesSelectedPoint}
+                          onSelectPoint={(idx) => setSalesSelectedPoint((p) => (p === idx ? null : idx))}
+                          primaryLabel="Nilai Net (IDR)"
+                          secondaryLabel="Pesanan B2B"
+                          primaryColor="#34D399"
+                          secondaryColor="#FFDB00"
+                          valueFormatter={formatIdr}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                        {!activeB2bCompany.isCustomer ? (
+                          <p className="text-[11px] text-amber-400">
+                            Perusahaan ini masih berstatus Prospek sehingga belum memiliki
+                            riwayat pembelian resmi.
+                          </p>
+                        ) : activeB2bCompany.orders.length === 0 ? (
+                          <p className={`text-[11px] ${t.textSec}`}>
+                            Belum ada pesanan B2B tercatat pada periode ini.
+                          </p>
+                        ) : (
+                          activeB2bCompany.orders.map((ord) => (
+                            <div
+                              key={ord.id}
+                              className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} space-y-1`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`font-mono font-bold ${t.primary}`}>
+                                  {ord.orderNumber}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[9.5px] font-bold">
+                                  {ord.paymentStatus}
+                                </span>
+                              </div>
+                              <p className="font-semibold">
+                                {ord.qty}x {ord.productName}
+                              </p>
+                              <div className={`flex justify-between text-[10px] ${t.textSec}`}>
+                                <span>
+                                  {ord.orderDate} • dicatat oleh {ord.createdBy}
+                                </span>
+                                <span className="font-mono font-bold text-emerald-400">
+                                  Net {formatIdr(ord.netAmountIdr)}
+                                </span>
+                              </div>
+                              {ord.notes && (
+                                <p className={`text-[10px] italic ${t.textSec}`}>{ord.notes}</p>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {filteredB2bCompanies.length === 0 ? (
+                      <ChartEmptyState
+                        t={t}
+                        message="Tidak ada perusahaan B2B yang cocok dengan filter."
+                      />
+                    ) : (
+                      filteredB2bCompanies.map((comp) => (
+                        <button
+                          key={comp.companyId}
+                          type="button"
+                          onClick={() => setSelectedB2bCompanyId(comp.companyId)}
+                          className={`w-full text-left glass-card p-3 rounded-2xl border transition-colors ${
+                            selectedB2bCompanyId === comp.companyId
+                              ? 'border-[#FFDB00]'
+                              : t.border
+                          } flex items-center justify-between gap-2 text-xs`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-extrabold truncate">{comp.ptName}</p>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                  comp.isCustomer
+                                    ? 'bg-emerald-500/20 text-emerald-400'
+                                    : 'bg-amber-500/20 text-amber-400'
+                                }`}
+                              >
+                                {comp.isCustomer ? 'Klien Resmi' : comp.prospectStatus}
+                              </span>
+                            </div>
+                            <p className={`text-[10px] truncate ${t.textSec}`}>
+                              {comp.city} •{' '}
+                              {comp.isCustomer
+                                ? `Disetujui: ${comp.approvedAt || comp.convertedAt || '-'}`
+                                : `Staff: ${comp.assignedStaff}`}
+                            </p>
+                            {comp.isCustomer && (
+                              <p className="text-[10px] text-sky-400 font-semibold mt-0.5">
+                                Sudah Pesan: {comp.orderCount}x ({comp.totalUnits} unit)
+                              </p>
+                            )}
+                          </div>
+                          <div className="text-right font-mono shrink-0">
+                            <p className={`font-extrabold ${t.primary}`}>
+                              {formatIdr(comp.totalNetIdr)}
+                            </p>
+                            <p className={`text-[10px] ${t.textSec}`}>
+                              {comp.lastOrderDate !== '-' ? comp.lastOrderDate : 'Belum order'}
+                            </p>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -801,14 +2109,27 @@ export default function AdminDashboard({
               onSubmit={handleSaveEmployee}
               className={`glass-card p-4 rounded-2xl border border-[#0058A3] space-y-3 text-xs`}
             >
-              <div className="flex items-center justify-between">
-                <h4 className={`text-sm font-extrabold ${t.primary}`}>
-                  {editingEmp ? `Edit Akun Karyawan (${editingEmp.username})` : 'Buat Akun Tim Internal Baru'}
-                </h4>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmpForm(false)}
+                    className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                    title="Kembali"
+                    aria-label="Kembali"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <h4 className={`text-sm font-extrabold truncate ${t.primary}`}>
+                    {editingEmp ? `Edit Akun Karyawan (${editingEmp.username})` : 'Buat Akun Tim Internal Baru'}
+                  </h4>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowEmpForm(false)}
-                  className="p-1 rounded-lg hover:bg-white/10"
+                  className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                  title="Kembali / Tutup"
+                  aria-label="Kembali / Tutup"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -923,17 +2244,33 @@ export default function AdminDashboard({
               onSubmit={handleResetPasswordSubmit}
               className={`glass-card p-4 rounded-2xl border border-[#FFDB00] space-y-2.5 text-xs`}
             >
-              <div className="flex items-center justify-between">
-                <h4 className={`font-extrabold ${t.primary}`}>
-                  Atur Ulang Kata Sandi: {resetTargetEmp.username} ({resetTargetEmp.fullName})
-                </h4>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetTargetEmp(null);
+                      setResetNewPass('');
+                    }}
+                    className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                    title="Kembali"
+                    aria-label="Kembali"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <h4 className={`font-extrabold truncate ${t.primary}`}>
+                    Atur Ulang Kata Sandi: {resetTargetEmp.username} ({resetTargetEmp.fullName})
+                  </h4>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setResetTargetEmp(null);
                     setResetNewPass('');
                   }}
-                  className="p-1 rounded-lg hover:bg-white/10"
+                  className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                  title="Kembali / Tutup"
+                  aria-label="Kembali / Tutup"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1466,17 +2803,30 @@ export default function AdminDashboard({
               className={`glass-card p-4 rounded-2xl border border-[#0058A3] space-y-3 text-xs`}
             >
               <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className={`text-[10px] font-mono tabular-nums ${t.primary}`}>
-                    {selectedFeedback.id} · {selectedFeedback.category} ·{' '}
-                    {selectedFeedback.createdAt}
-                  </p>
-                  <h4 className="text-sm font-extrabold mt-0.5">{selectedFeedback.title}</h4>
+                <div className="flex items-start gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFeedbackId(null)}
+                    className="p-1 rounded-lg hover:bg-white/10 shrink-0 mt-0.5"
+                    title="Kembali"
+                    aria-label="Kembali"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <div className="min-w-0">
+                    <p className={`text-[10px] font-mono tabular-nums ${t.primary}`}>
+                      {selectedFeedback.id} · {selectedFeedback.category} ·{' '}
+                      {selectedFeedback.createdAt}
+                    </p>
+                    <h4 className="text-sm font-extrabold mt-0.5">{selectedFeedback.title}</h4>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedFeedbackId(null)}
-                  className="p-1 rounded-lg hover:bg-white/10"
+                  className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+                  title="Kembali / Tutup"
+                  aria-label="Kembali / Tutup"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1515,7 +2865,15 @@ export default function AdminDashboard({
                 </label>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedFeedbackId(null)}
+                  className={`px-3.5 py-2 rounded-xl border ${t.border} text-xs font-semibold flex items-center gap-1`}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Kembali
+                </button>
                 <button
                   type="submit"
                   disabled={savingFeedback}
@@ -1586,6 +2944,212 @@ export default function AdminDashboard({
                     </p>
                   )}
                 </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* FUNCTION 5: NOTIF KHUSUS PEKERJAAN (KETERLAMBATAN TIM PIC)            */}
+      {/* ===================================================================== */}
+      {activeSection === 'work_notifs' && (
+        <div className="space-y-3.5">
+          <div className="p-3 rounded-2xl border border-red-500/40 bg-red-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-red-300">
+                  Notif Khusus Pekerjaan — Keterlambatan Jadwal Tim PIC
+                </p>
+                <p className={`text-[11px] ${t.textSec}`}>
+                  Setiap jadwal kerja Tim Internal (B2B) yang melewati batas tanggal &amp; jam tanpa
+                  diselesaikan otomatis masuk ke daftar pengawasan Admin.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {workNotifUnreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleMarkAllWorkNotifsRead()}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FFDB00] text-[#111111] text-[10.5px] font-extrabold flex items-center gap-1"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  Tandai Semua Dibaca
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadWorkNotifications()}
+                className={`p-1.5 rounded-lg border ${t.border} hover:bg-white/10`}
+                title="Muat ulang notifikasi pekerjaan"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${workNotifLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+              <span className={`text-[10px] ${t.textSec}`}>Telat Aktif</span>
+              <p className="text-base font-extrabold font-mono text-red-400 mt-0.5">
+                {workNotifOverdueCount}
+              </p>
+            </div>
+            <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+              <span className={`text-[10px] ${t.textSec}`}>Belum Dibaca</span>
+              <p className={`text-base font-extrabold font-mono mt-0.5 ${t.primary}`}>
+                {workNotifUnreadCount}
+              </p>
+            </div>
+            <div className={`glass-card p-3 rounded-2xl border ${t.border}`}>
+              <span className={`text-[10px] ${t.textSec}`}>Sudah Selesai</span>
+              <p className="text-base font-extrabold font-mono text-emerald-400 mt-0.5">
+                {workNotifications.filter((n) => n.isResolved).length}
+              </p>
+            </div>
+          </div>
+
+          <div className={`glass-surface p-3 rounded-2xl border ${t.border} space-y-2`}>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setWorkNotifPicFilter('ALL')}
+                className={`px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 ${
+                  workNotifPicFilter === 'ALL'
+                    ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                    : `${t.border} ${t.surfaceVar}`
+                }`}
+              >
+                Semua PIC ({workNotifications.length})
+              </button>
+              {workNotifSummaryByPic.map((pic) => (
+                <button
+                  key={pic.picUsername}
+                  type="button"
+                  onClick={() => setWorkNotifPicFilter(pic.picUsername)}
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 flex items-center gap-1 ${
+                    workNotifPicFilter.toUpperCase() === pic.picUsername.toUpperCase()
+                      ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                      : `${t.border} ${t.surfaceVar}`
+                  }`}
+                >
+                  <span>
+                    PIC {pic.picUsername} ({pic.overdueCount})
+                  </span>
+                  {pic.unreadCount > 0 && (
+                    <span className="px-1 rounded-full bg-red-500 text-white text-[8.5px]">
+                      {pic.unreadCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-1.5 overflow-x-auto">
+              {(
+                [
+                  { id: 'ALL', label: 'Semua' },
+                  { id: 'UNREAD', label: `Belum Dibaca (${workNotifUnreadCount})` },
+                  { id: 'LATE', label: `Masih Telat (${workNotifOverdueCount})` },
+                  { id: 'RESOLVED', label: 'Sudah Selesai' },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setWorkNotifStatusFilter(st.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border shrink-0 ${
+                    workNotifStatusFilter === st.id
+                      ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                      : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {workNotifLoading ? (
+            <div className={`p-6 rounded-2xl border ${t.border} text-center text-xs ${t.textSec}`}>
+              Memuat Notif Khusus Pekerjaan...
+            </div>
+          ) : filteredWorkNotifications.length === 0 ? (
+            <ChartEmptyState
+              t={t}
+              message="Tidak ada notifikasi keterlambatan jadwal pada filter ini."
+            />
+          ) : (
+            <div className="space-y-2">
+              {filteredWorkNotifications.map((notif) => (
+                <div
+                  key={notif.id}
+                  className={`glass-card p-3.5 rounded-2xl border ${
+                    !notif.isResolved && !notif.isRead
+                      ? 'border-red-500/60 bg-red-500/10'
+                      : !notif.isResolved
+                      ? 'border-amber-500/40'
+                      : t.border
+                  } space-y-2 text-xs`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded bg-[#0058A3] text-[#FFDB00] font-mono text-[9.5px] font-extrabold">
+                          PIC {notif.picUsername} · {notif.picFullName}
+                        </span>
+                        {!notif.isRead && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[8.5px] font-extrabold">
+                            BARU
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-extrabold mt-1">
+                        {notif.ptName} — {notif.activityTitle}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-extrabold shrink-0 ${
+                        notif.isResolved
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-red-500/20 text-red-400 border border-red-500/40'
+                      }`}
+                    >
+                      {notif.isResolved ? 'Diselesaikan' : notif.lateDurationLabel}
+                    </span>
+                  </div>
+
+                  <p className={`text-[11px] ${t.textSec}`}>{notif.notes}</p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[10px]">
+                    <span className={`font-mono ${t.textSec}`}>
+                      {notif.scheduleCode} · Batas Waktu: {notif.dueDate} {notif.dueTime} WIB
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {!notif.isRead && (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkWorkNotifRead(notif.id)}
+                          className={`px-2.5 py-1 rounded-lg border ${t.border} ${t.surfaceVar} font-bold`}
+                        >
+                          Tandai Dibaca
+                        </button>
+                      )}
+                      {!notif.isResolved && (
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveWorkSchedule(notif.scheduleId)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          Tandai Selesai
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
               ))}
             </div>
           )}

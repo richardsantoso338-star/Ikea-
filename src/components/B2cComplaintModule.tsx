@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Bell,
   CheckCheck,
   CheckCircle2,
@@ -494,11 +495,24 @@ export default function B2cComplaintModule({
       {isAdmin && showCategoryManager && (
         <div className={`p-3 rounded-2xl border ${t.border} ${t.surface} space-y-2.5`}>
           <div className="flex items-center justify-between">
-            <p className="font-bold">Kelola Kategori Pengaduan</p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCategoryManager(false)}
+                className="p-1 rounded-lg hover:bg-white/10"
+                title="Kembali"
+                aria-label="Kembali"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <p className="font-bold">Kelola Kategori Pengaduan</p>
+            </div>
             <button
               type="button"
               onClick={() => setShowCategoryManager(false)}
               className="p-1 rounded hover:bg-white/10"
+              title="Kembali / Tutup"
+              aria-label="Kembali / Tutup"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -548,12 +562,25 @@ export default function B2cComplaintModule({
       {/* Customer: Create Complaint Form */}
       {isCustomer && showCreateForm && (
         <div className={`p-3.5 rounded-2xl border border-[#0058A3]/50 ${t.surface} space-y-2.5`}>
-          <div className="flex items-center justify-between">
-            <h4 className="font-bold text-sm">Buat Pengaduan / Keluhan Baru</h4>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCreateForm(false)}
+                className="p-1 rounded-lg hover:bg-white/10"
+                title="Kembali"
+                aria-label="Kembali"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <h4 className="font-bold text-sm">Buat Pengaduan / Keluhan Baru</h4>
+            </div>
             <button
               type="button"
               onClick={() => setShowCreateForm(false)}
               className="p-1 rounded hover:bg-white/10"
+              title="Kembali / Tutup"
+              aria-label="Kembali / Tutup"
             >
               <X className="w-4 h-4" />
             </button>
@@ -680,13 +707,23 @@ export default function B2cComplaintModule({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handleCreateSubmit}
-            className="w-full py-2.5 rounded-xl bg-[#FFDB00] text-[#111111] font-extrabold"
-          >
-            Kirim Pengaduan
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateForm(false)}
+              className={`px-3.5 py-2.5 rounded-xl border ${t.border} text-xs font-semibold flex items-center gap-1`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Kembali
+            </button>
+            <button
+              type="button"
+              onClick={handleCreateSubmit}
+              className="flex-1 py-2.5 rounded-xl bg-[#FFDB00] text-[#111111] font-extrabold"
+            >
+              Kirim Pengaduan
+            </button>
+          </div>
         </div>
       )}
 
@@ -892,43 +929,56 @@ function ComplaintDetailModal({
   const [photoZoom, setPhotoZoom] = useState<string | null>(null);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
       <div
-        className={`w-full max-w-lg max-h-[90vh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
+        className={`w-full max-w-lg max-h-[86dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
       >
         {/* Modal Header */}
-        <div className={`px-4 py-3 border-b ${t.border} flex items-start justify-between gap-2`}>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className={`font-mono font-bold ${t.primary}`}>
-                {complaint.complaintNumber}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${getStatusBadgeStyle(complaint.status)}`}
-              >
-                {complaint.status}
-              </span>
-              {isInternal && (
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${getPriorityBadgeStyle(complaint.priority)}`}
-                >
-                  {complaint.priority}
+        <div className={`px-4 py-3 border-b ${t.border} flex items-start justify-between gap-2 shrink-0`}>
+          <div className="flex items-start gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-white/10 shrink-0 mt-0.5"
+              title="Kembali"
+              aria-label="Kembali"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className={`font-mono font-bold ${t.primary}`}>
+                  {complaint.complaintNumber}
                 </span>
-              )}
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${getStatusBadgeStyle(complaint.status)}`}
+                >
+                  {complaint.status}
+                </span>
+                {isInternal && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${getPriorityBadgeStyle(complaint.priority)}`}
+                  >
+                    {complaint.priority}
+                  </span>
+                )}
+              </div>
+              <h4 className="text-sm font-bold mt-1">{complaint.title}</h4>
             </div>
-            <h4 className="text-sm font-bold mt-1">{complaint.title}</h4>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+            title="Kembali / Tutup"
+            aria-label="Kembali / Tutup"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3 text-xs">
           {/* Info & Description */}
           <div className={`p-3 rounded-xl ${t.surfaceVar} space-y-1.5`}>
             <div className="flex flex-wrap justify-between gap-1 text-[10px]">
@@ -1226,13 +1276,23 @@ function ComplaintDetailModal({
             </div>
           )}
         </div>
+        <div className={`p-3 border-t ${t.border} shrink-0`}>
+          <button
+            type="button"
+            onClick={onClose}
+            className={`w-full py-2 rounded-xl border ${t.border} text-xs font-semibold flex items-center justify-center gap-1.5`}
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Kembali ke Daftar Pengaduan
+          </button>
+        </div>
       </div>
 
       {/* Lightbox for attached photo */}
       {photoZoom && (
         <div
           onClick={() => setPhotoZoom(null)}
-          className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4 cursor-pointer"
+          className="fixed inset-0 z-[100] bg-black/90 flex items-center justify-center p-4 cursor-pointer"
         >
           <img
             src={photoZoom}

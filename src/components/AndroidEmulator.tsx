@@ -1,9 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Battery,
   Building2,
   Circle,
-  Code2,
   Headphones,
   Moon,
   Shield,
@@ -35,14 +34,12 @@ interface AndroidEmulatorProps {
   fullWebMode?: boolean;
   darkTheme: boolean;
   onToggleDarkTheme: () => void;
-  onOpenSourceFile: (path: string) => void;
 }
 
 export default function AndroidEmulator({
   fullWebMode = false,
   darkTheme,
   onToggleDarkTheme,
-  onOpenSourceFile,
 }: AndroidEmulatorProps) {
   const [deviceSize, setDeviceSize] = useState<'phone' | 'tablet'>('phone');
   const [role, setRole] = useState<UserRole>('guest');
@@ -89,87 +86,6 @@ export default function AndroidEmulator({
     });
   };
 
-  const currentSourceInfo = useMemo(() => {
-    if (role === 'admin' && authUser?.role === 'admin') {
-      return {
-        composable: 'AdminExclusiveShell -> AdminDashboardScreen (4 Fungsi)',
-        file: 'src/components/AdminDashboard.tsx',
-      };
-    }
-    if (role === 'staff' && authUser?.role === 'staff') {
-      return crmMode === 'B2B'
-        ? {
-            composable: 'InternalTeamShell -> B2bDashboardTab',
-            file: 'app/src/main/java/com/simplecrm/portal/ui/screens/StaffB2BScreens.kt',
-          }
-        : {
-            composable: 'InternalTeamShell -> StaffB2cDashboardSection',
-            file: 'app/src/main/java/com/simplecrm/portal/ui/screens/StaffB2CScreens.kt',
-          };
-    }
-    if (inCrmArea) {
-      if (role === 'guest') {
-        return {
-          composable: 'UnauthenticatedNavHost -> LoginScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/AuthScreens.kt',
-        };
-      }
-      if (portalRoute === 'portal_transactions') {
-        return {
-          composable: 'AuthenticatedPortalShell -> TransactionsScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/TransactionsScreen.kt',
-        };
-      }
-      if (portalRoute === 'portal_profile') {
-        return {
-          composable: 'AuthenticatedPortalShell -> ProfileScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/ProfileScreen.kt',
-        };
-      }
-      if (portalRoute === 'portal_help') {
-        return {
-          composable: 'AuthenticatedPortalShell -> HelpContactScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/HelpContactScreen.kt',
-        };
-      }
-      return {
-        composable: 'AuthenticatedPortalShell -> HomeScreen',
-        file: 'app/src/main/java/com/simplecrm/portal/ui/screens/HomeScreen.kt',
-      };
-    }
-
-    switch (storeRoute) {
-      case 'home':
-        return {
-          composable: 'IkeaStoreShell -> StoreHomeScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/StoreHomeScreen.kt',
-        };
-      case 'products':
-      case 'detail':
-        return {
-          composable: storeRoute === 'detail' ? 'ProductDetailScreen' : 'StoreProductsScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/StoreCatalogScreens.kt',
-        };
-      case 'cart':
-      case 'checkout':
-        return {
-          composable: storeRoute === 'cart' ? 'StoreCartScreen' : 'StoreCheckoutScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/StoreCartCheckoutScreens.kt',
-        };
-      case 'payment':
-      case 'orders':
-      case 'contact':
-        return {
-          composable:
-            storeRoute === 'payment'
-              ? 'PaymentScreen'
-              : storeRoute === 'orders'
-              ? 'StoreOrderTrackingScreen'
-              : 'StoreContactScreen',
-          file: 'app/src/main/java/com/simplecrm/portal/ui/screens/StorePaymentTrackingScreens.kt',
-        };
-    }
-  }, [role, inCrmArea, crmMode, portalRoute, storeRoute]);
 
   const switchQuickRole = (nextRole: UserRole) => {
     if (nextRole === 'guest') {
@@ -251,7 +167,7 @@ export default function AndroidEmulator({
       data-glass-scheme="dark"
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[#050C17]"
     >
-      <aside className="w-full lg:w-80 bg-[#0A1526] border-b lg:border-b-0 lg:border-r border-[#1A2F4C] p-5 flex flex-col gap-5 overflow-y-auto shrink-0">
+      <aside className="w-full lg:w-80 bg-[#0A1526] border-b lg:border-b-0 lg:border-r border-[#1A2F4C] p-5 flex flex-col gap-5 min-h-0 overflow-y-auto overscroll-contain shrink-0">
         <div>
           <div className="flex items-center gap-2 text-[#FFDB00] text-xs font-bold uppercase tracking-wider">
             <Smartphone className="w-4 h-4" />
@@ -259,13 +175,13 @@ export default function AndroidEmulator({
           </div>
           <h2 className="text-base font-bold text-white mt-1">IKEA Indonesia SimpleCRM</h2>
           <p className="text-xs text-neutral-400 mt-0.5">
-            API 35 (Android 15) • Jetpack Compose Material 3 • Server API & RBAC
+            API 35 (Android 15) • Mobile Preview • Server API & RBAC
           </p>
         </div>
 
         <div className="space-y-2.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-            Form Factor & Theme (`Theme.kt`)
+            Form Factor & Tema
           </span>
           <GlassIndicatorContainer
             activeKey={deviceSize}
@@ -354,7 +270,7 @@ export default function AndroidEmulator({
 
         <div className="space-y-2.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-            Simulasi Sesi (`SessionAuthState`)
+            Simulasi Sesi & Peran
           </span>
           <div className="grid grid-cols-2 gap-2">
             {(
@@ -380,28 +296,6 @@ export default function AndroidEmulator({
           </div>
         </div>
 
-        <div className="glass-surface glass-sheen p-3.5 rounded-2xl border border-[#0058A3]/50 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#FFDB00]">
-              Active @Composable
-            </span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          </div>
-          <p className="text-xs font-mono font-semibold text-white break-all">
-            {currentSourceInfo.composable}
-          </p>
-          <p className="text-[11px] font-mono text-neutral-400 break-all">
-            {currentSourceInfo.file}
-          </p>
-          <button
-            onClick={() => onOpenSourceFile(currentSourceInfo.file)}
-            className="glass-btn glass-btn--prominent w-full py-2 rounded-lg text-xs"
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            Lihat Kode Kotlin (`.kt`)
-          </button>
-        </div>
-
         <div className="space-y-1.5 text-[11px] text-neutral-400">
           <p className="font-semibold text-neutral-300">Akun Terdaftar & RBAC:</p>
           <p className="font-mono">Pelanggan: pelanggan@gmail.com</p>
@@ -413,10 +307,11 @@ export default function AndroidEmulator({
         </div>
       </aside>
 
-      <section className="relative flex-1 flex flex-col items-center justify-center gap-4 p-4 sm:p-6 overflow-auto">
+      <section className="relative flex-1 min-h-0 flex flex-col items-center justify-start p-4 sm:p-6 overflow-y-auto overscroll-contain">
         <GoldFleckBackdrop darkTheme={true} />
+        <div className="my-auto flex flex-col items-center gap-4 shrink-0">
         <div
-          className={`relative z-10 flex flex-col transition-all duration-300 shadow-[0_30px_80px_rgba(0,0,0,0.85)] border-[8px] border-[#162742] ring-1 ring-white/10 overflow-hidden ${
+          className={`relative flex flex-col transition-all duration-300 shadow-[0_30px_80px_rgba(0,0,0,0.85)] border-[8px] border-[#162742] ring-1 ring-white/10 overflow-hidden ${
             deviceSize === 'phone'
               ? 'w-[390px] h-[750px] rounded-[46px]'
               : 'w-[780px] h-[700px] rounded-[32px]'
@@ -584,6 +479,7 @@ export default function AndroidEmulator({
           <span className="text-[10px] text-[#FFDB00]/75">
             Geser ikon di dock ke kiri/kanan untuk menukar urutan
           </span>
+        </div>
         </div>
       </section>
     </div>

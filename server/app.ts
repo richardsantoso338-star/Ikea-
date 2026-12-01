@@ -1,8 +1,7 @@
-import express, { NextFunction, Request, Response } from 'express';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import {
   ANONYMOUS_CATEGORIES,
-  AnonymousCategory,
-  AnonymousStatus,
   appendAnonymousFeedback,
   getServerDb,
   hashPassword,
@@ -15,8 +14,10 @@ import {
   verifyPassword,
   verifySessionToken,
 } from './db.ts';
+import type { AnonymousCategory, AnonymousStatus } from './db.ts';
 import {
   computeAdminEmployeePerformance,
+  computeAdminPurchaseInsights,
   computeAdminSalesAnalytics,
 } from './analytics.ts';
 import {
@@ -25,7 +26,8 @@ import {
   getGithubConfig,
   pushWorkspaceToGithub,
 } from './github.ts';
-import { buildInitialServerDb, ServerUserRecord } from './seed.ts';
+import { buildInitialServerDb, syncOverdueWorkNotifications } from './seed.ts';
+import type { ServerUserRecord } from './seed.ts';
 
 interface AuthenticatedRequest extends Request {
   authUser?: ServerUserRecord;
@@ -534,25 +536,48 @@ export function createApiApp() {
 
     const cleanEmail = typeof customerEmail === 'string' ? customerEmail.trim().toLowerCase() : '';
     const cleanPhone = customerPhone.trim();
-    const existingCust = db.b2cCustomers.find(
+    const cleanName = customerName.trim();
+    const cleanCity = typeof city === 'string' && city.trim() ? city.trim() : 'Jakarta';
+    const cleanAddress = address.trim();
+    const cleanPhoneDigits = cleanPhone.replace(/\D/g, '');
+
+    let existingCust = db.b2cCustomers.find(
       (c) =>
         (cleanEmail && c.email.toLowerCase() === cleanEmail) ||
-        (cleanPhone && c.phone === cleanPhone)
+        (cleanPhoneDigits && c.phone.replace(/\D/g, '') === cleanPhoneDigits)
     );
+    if (!existingCust) {
+      existingCust = db.b2cCustomers.find(
+        (c) => c.fullName.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+    }
 
     let customerId = existingCust?.id;
-    if (!existingCust) {
+    let linkedCustomer = existingCust;
+    if (existingCust) {
+      if (!existingCust.email && cleanEmail) existingCust.email = cleanEmail;
+      if ((!existingCust.address || existingCust.address === '-') && cleanAddress) {
+        existingCust.address = cleanAddress;
+      }
+      if ((!existingCust.city || existingCust.city === '-') && cleanCity) {
+        existingCust.city = cleanCity;
+      }
+      if (!existingCust.phone && cleanPhone) {
+        existingCust.phone = cleanPhone;
+        existingCust.whatsapp = cleanPhone;
+      }
+    } else {
       const nextCustId = db.b2cCustomers.reduce((m, c) => Math.max(m, c.id), 0) + 1;
       customerId = nextCustId;
-      db.b2cCustomers.push({
+      linkedCustomer = {
         id: nextCustId,
         customerCode: `CUST-B2C-${String(nextCustId).padStart(4, '0')}`,
-        fullName: customerName.trim(),
+        fullName: cleanName,
         email: cleanEmail,
         phone: cleanPhone,
         whatsapp: cleanPhone,
-        address: address.trim(),
-        city: typeof city === 'string' && city.trim() ? city.trim() : 'Jakarta',
+        address: cleanAddress,
+        city: cleanCity,
         category: 'Retail',
         crmStatus: 'Active',
         manualLoyaltyTier: 'Member Baru',
@@ -561,17 +586,18 @@ export function createApiApp() {
         activities: [],
         createdAt: formatNowLabel(),
         createdAtMs: nowMs,
-      });
+      };
+      db.b2cCustomers.push(linkedCustomer);
     }
 
     const newOrder = {
       orderNumber,
       customerId,
-      customerName: customerName.trim(),
+      customerName: cleanName,
       customerEmail: cleanEmail,
       customerPhone: cleanPhone,
-      address: address.trim(),
-      city: typeof city === 'string' && city.trim() ? city.trim() : 'Jakarta',
+      address: cleanAddress,
+      city: cleanCity,
       notes: typeof notes === 'string' ? notes.trim() : '',
       paymentMethod: typeof paymentMethod === 'string' && paymentMethod.trim() ? paymentMethod.trim() : 'QRIS Instant',
       paymentStatus: 'Menunggu Pembayaran' as const,
@@ -584,7 +610,7 @@ export function createApiApp() {
 
     db.orders.unshift(newOrder);
     saveServerDb(db);
-    res.status(201).json({ order: newOrder, products: db.products });
+    res.status(201).json({ order: newOrder, products: db.products, customer: linkedCustomer });
   });
 
   app.post('/api/store/orders/:orderNumber/verify-payment', (req, res) => {
@@ -601,19 +627,21 @@ export function createApiApp() {
       order.orderStatus = 'Dikemas Gudang IKEA';
     }
 
+    const ordPhoneDigits = (order.customerPhone || '').replace(/\D/g, '');
     const cust = db.b2cCustomers.find(
       (c) =>
         (order.customerId && c.id === order.customerId) ||
         (order.customerEmail && c.email.toLowerCase() === order.customerEmail.toLowerCase()) ||
-        (order.customerPhone && c.phone === order.customerPhone)
+        (ordPhoneDigits && c.phone.replace(/\D/g, '') === ordPhoneDigits)
     );
     if (cust) {
+      const custPhoneDigits = (cust.phone || '').replace(/\D/g, '');
       const paidCount = db.orders.filter(
         (o) =>
           o.paymentStatus === 'Lunas' &&
           (o.customerId === cust.id ||
             (cust.email && o.customerEmail.toLowerCase() === cust.email.toLowerCase()) ||
-            (cust.phone && o.customerPhone === cust.phone))
+            (custPhoneDigits && o.customerPhone.replace(/\D/g, '') === custPhoneDigits))
       ).length;
       const autoTier = computeAutoLoyaltyTier(paidCount);
       const tierRank = { 'Member Baru': 0, Bronze: 1, Silver: 2, Gold: 3 };
@@ -631,7 +659,7 @@ export function createApiApp() {
     }
 
     saveServerDb(db);
-    res.json({ order });
+    res.json({ order, customer: cust || null });
   });
 
   // =========================================================================
@@ -857,6 +885,15 @@ export function createApiApp() {
   // =========================================================================
   app.get('/api/internal/crm', requireRole(['staff']), (_req, res) => {
     const db = getServerDb();
+    const synced = syncOverdueWorkNotifications(
+      db.workSchedules || [],
+      db.workNotifications || [],
+      Date.now()
+    );
+    if (JSON.stringify(synced) !== JSON.stringify(db.workNotifications || [])) {
+      db.workNotifications = synced;
+      saveServerDb(db);
+    }
     res.json({ db: sanitizeDbForInternalClient(db) });
   });
 
@@ -870,7 +907,16 @@ export function createApiApp() {
     // Never allow staff sync to mutate users/roles/passwords
     if (Array.isArray(incoming.products)) db.products = incoming.products;
     if (Array.isArray(incoming.orders)) db.orders = incoming.orders;
-    if (Array.isArray(incoming.b2bCompanies)) db.b2bCompanies = incoming.b2bCompanies;
+    if (Array.isArray(incoming.b2bCompanies)) {
+      db.b2bCompanies = incoming.b2bCompanies.map((comp: Record<string, unknown>) => {
+        const isCust = Boolean(comp?.isCustomer);
+        return {
+          ...(comp as unknown as (typeof db.b2bCompanies)[number]),
+          // Strict rule: prospects cannot store purchase orders until approved as official client
+          orders: isCust && Array.isArray(comp?.orders) ? comp.orders : [],
+        };
+      });
+    }
     if (Array.isArray(incoming.b2bDiscounts)) db.b2bDiscounts = incoming.b2bDiscounts;
     if (Array.isArray(incoming.b2cCustomers)) db.b2cCustomers = incoming.b2cCustomers;
     if (Array.isArray(incoming.complaints)) db.complaints = incoming.complaints;
@@ -878,12 +924,21 @@ export function createApiApp() {
     if (Array.isArray(incoming.complaintNotifications)) {
       db.complaintNotifications = incoming.complaintNotifications;
     }
+    if (Array.isArray(incoming.workSchedules)) {
+      db.workSchedules = incoming.workSchedules;
+    }
     if (incoming.settings && typeof incoming.settings === 'object') {
       db.settings = { ...db.settings, ...incoming.settings };
     }
     if ('b2bDraft' in incoming) {
       db.b2bDraft = incoming.b2bDraft;
     }
+
+    db.workNotifications = syncOverdueWorkNotifications(
+      db.workSchedules || [],
+      db.workNotifications || [],
+      Date.now()
+    );
 
     saveServerDb(db);
     res.json({ db: sanitizeDbForInternalClient(db) });
@@ -933,16 +988,29 @@ export function createApiApp() {
   // 5. ADMIN DASHBOARD ROUTES (STRICTLY 4 EXCLUSIVE FUNCTIONS, ROLE: 'admin')
   // =========================================================================
   app.get('/api/admin/sales', requireRole(['admin']), (req, res) => {
-    const rawPeriod = String(req.query.period || 'monthly');
-    const period = (['daily', 'weekly', 'monthly', 'yearly', 'custom'].includes(rawPeriod)
+    const rawPeriod = String(req.query.period || 'all');
+    const period = (['all', 'daily', 'weekly', 'monthly', 'yearly', 'custom'].includes(rawPeriod)
       ? rawPeriod
-      : 'monthly') as 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
+      : 'all') as 'all' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
     const start = typeof req.query.start === 'string' ? req.query.start : '';
     const end = typeof req.query.end === 'string' ? req.query.end : '';
 
     const db = getServerDb();
     const analytics = computeAdminSalesAnalytics(db, period, start, end);
     res.json(analytics);
+  });
+
+  app.get('/api/admin/purchase-insights', requireRole(['admin']), (req, res) => {
+    const rawPeriod = String(req.query.period || 'all');
+    const period = (['all', 'daily', 'weekly', 'monthly', 'yearly', 'custom'].includes(rawPeriod)
+      ? rawPeriod
+      : 'all') as 'all' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
+    const start = typeof req.query.start === 'string' ? req.query.start : '';
+    const end = typeof req.query.end === 'string' ? req.query.end : '';
+
+    const db = getServerDb();
+    const insights = computeAdminPurchaseInsights(db, period, start, end);
+    res.json(insights);
   });
 
   app.get('/api/admin/employees', requireRole(['admin']), (_req, res) => {
@@ -1177,6 +1245,91 @@ export function createApiApp() {
       return;
     }
     res.json({ item: updated });
+  });
+
+  app.get('/api/admin/work-notifications', requireRole(['admin']), (_req, res) => {
+    const db = getServerDb();
+    const nowMs = Date.now();
+    const synced = syncOverdueWorkNotifications(
+      db.workSchedules || [],
+      db.workNotifications || [],
+      nowMs
+    );
+    if (JSON.stringify(synced) !== JSON.stringify(db.workNotifications || [])) {
+      db.workNotifications = synced;
+      saveServerDb(db);
+    }
+
+    const activeOverdue = synced.filter((n) => !n.isResolved);
+    const unreadCount = activeOverdue.filter((n) => !n.isRead).length;
+    const byPicMap = new Map<
+      string,
+      { picUsername: string; picFullName: string; overdueCount: number; unreadCount: number }
+    >();
+
+    for (const n of activeOverdue) {
+      const prev = byPicMap.get(n.picUsername) || {
+        picUsername: n.picUsername,
+        picFullName: n.picFullName,
+        overdueCount: 0,
+        unreadCount: 0,
+      };
+      prev.overdueCount += 1;
+      if (!n.isRead) prev.unreadCount += 1;
+      byPicMap.set(n.picUsername, prev);
+    }
+
+    res.json({
+      notifications: synced,
+      overdueCount: activeOverdue.length,
+      unreadCount,
+      summaryByPic: Array.from(byPicMap.values()).sort(
+        (a, b) => b.overdueCount - a.overdueCount
+      ),
+    });
+  });
+
+  app.post('/api/admin/work-notifications/:id/read', requireRole(['admin']), (req, res) => {
+    const notifId = Number(req.params.id);
+    const db = getServerDb();
+    const target = (db.workNotifications || []).find((n) => n.id === notifId);
+    if (!target) {
+      res.status(404).json({ error: 'Notifikasi pekerjaan tidak ditemukan.' });
+      return;
+    }
+    target.isRead = true;
+    saveServerDb(db);
+    res.json({ ok: true, notification: target });
+  });
+
+  app.post('/api/admin/work-notifications/read-all', requireRole(['admin']), (_req, res) => {
+    const db = getServerDb();
+    (db.workNotifications || []).forEach((n) => {
+      n.isRead = true;
+    });
+    saveServerDb(db);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/work-schedules/:id/resolve', requireRole(['admin']), (req, res) => {
+    const scheduleId = Number(req.params.id);
+    const db = getServerDb();
+    const sched = (db.workSchedules || []).find((s) => s.id === scheduleId);
+    if (!sched) {
+      res.status(404).json({ error: 'Jadwal kerja tidak ditemukan.' });
+      return;
+    }
+    sched.status = 'Selesai';
+    sched.completedAt = formatNowLabel();
+    sched.completedAtMs = Date.now();
+    (db.workNotifications || []).forEach((n) => {
+      if (n.scheduleId === scheduleId) {
+        n.isResolved = true;
+        n.isRead = true;
+      }
+    });
+    saveServerDb(db);
+    res.json({ ok: true, schedule: sched });
   });
 
   // =========================================================================

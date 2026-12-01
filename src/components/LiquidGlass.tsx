@@ -321,49 +321,81 @@ export function useShaderTapRipple() {
 }
 
 /**
- * Lightweight theme-matched velvet/champagne backdrop with 24k gold-leaf flecks ("bercak emas").
+ * Lightweight crisp backdrop overlay with fine luminous yellow glitter specks ("bercak gliter kuning").
  */
-const GOLD_FLECKS = [
-  { x: 8, y: 11, s: 1.1, r: 22, o: 0.72, shape: 'shard' },
-  { x: 19, y: 24, s: 0.75, r: -35, o: 0.58, shape: 'dot' },
-  { x: 31, y: 8, s: 1.25, r: 48, o: 0.65, shape: 'leaf' },
-  { x: 46, y: 18, s: 0.85, r: 12, o: 0.52, shape: 'shard' },
-  { x: 64, y: 10, s: 1.35, r: -18, o: 0.76, shape: 'leaf' },
-  { x: 78, y: 21, s: 0.7, r: 62, o: 0.55, shape: 'dot' },
-  { x: 91, y: 13, s: 1.15, r: -44, o: 0.7, shape: 'shard' },
-  { x: 13, y: 42, s: 0.9, r: 34, o: 0.62, shape: 'leaf' },
-  { x: 27, y: 53, s: 1.3, r: -26, o: 0.5, shape: 'shard' },
-  { x: 41, y: 38, s: 0.65, r: 15, o: 0.58, shape: 'dot' },
-  { x: 56, y: 47, s: 1.1, r: 55, o: 0.68, shape: 'leaf' },
-  { x: 73, y: 41, s: 0.85, r: -52, o: 0.56, shape: 'shard' },
-  { x: 88, y: 49, s: 1.25, r: 18, o: 0.74, shape: 'leaf' },
-  { x: 7, y: 74, s: 1.2, r: -15, o: 0.66, shape: 'leaf' },
-  { x: 22, y: 84, s: 0.8, r: 41, o: 0.54, shape: 'dot' },
-  { x: 37, y: 71, s: 1.15, r: -60, o: 0.68, shape: 'shard' },
-  { x: 52, y: 86, s: 0.95, r: 28, o: 0.62, shape: 'leaf' },
-  { x: 68, y: 76, s: 0.7, r: -20, o: 0.52, shape: 'dot' },
-  { x: 82, y: 89, s: 1.35, r: 39, o: 0.75, shape: 'leaf' },
-  { x: 94, y: 72, s: 0.85, r: -33, o: 0.6, shape: 'shard' },
-  { x: 49, y: 62, s: 0.6, r: 10, o: 0.48, shape: 'dot' },
-  { x: 16, y: 63, s: 0.65, r: 74, o: 0.5, shape: 'dot' },
-  { x: 62, y: 28, s: 0.75, r: -14, o: 0.52, shape: 'shard' },
-  { x: 85, y: 64, s: 0.65, r: 52, o: 0.5, shape: 'dot' },
-] as const;
+const YELLOW_GLITTER_SPECKS: ReadonlyArray<{
+  x: number;
+  y: number;
+  s: number;
+  r: number;
+  o: number;
+  kind: 'sparkle' | 'diamond' | 'dust' | 'glint';
+}> = [
+  { x: 6, y: 9, s: 0.85, r: 15, o: 0.92, kind: 'sparkle' },
+  { x: 14, y: 18, s: 0.45, r: 0, o: 0.72, kind: 'dust' },
+  { x: 23, y: 7, s: 0.7, r: 32, o: 0.85, kind: 'diamond' },
+  { x: 31, y: 24, s: 0.35, r: 0, o: 0.6, kind: 'dust' },
+  { x: 39, y: 12, s: 0.9, r: 0, o: 0.88, kind: 'glint' },
+  { x: 48, y: 5, s: 0.4, r: 45, o: 0.68, kind: 'diamond' },
+  { x: 56, y: 19, s: 0.75, r: 20, o: 0.9, kind: 'sparkle' },
+  { x: 65, y: 9, s: 0.35, r: 0, o: 0.65, kind: 'dust' },
+  { x: 74, y: 22, s: 0.65, r: -18, o: 0.82, kind: 'diamond' },
+  { x: 83, y: 11, s: 0.95, r: 12, o: 0.94, kind: 'sparkle' },
+  { x: 92, y: 17, s: 0.4, r: 0, o: 0.7, kind: 'dust' },
+  { x: 9, y: 34, s: 0.6, r: 28, o: 0.78, kind: 'diamond' },
+  { x: 19, y: 42, s: 0.9, r: 0, o: 0.9, kind: 'glint' },
+  { x: 28, y: 31, s: 0.35, r: 0, o: 0.58, kind: 'dust' },
+  { x: 37, y: 46, s: 0.75, r: -12, o: 0.86, kind: 'sparkle' },
+  { x: 46, y: 35, s: 0.45, r: 0, o: 0.66, kind: 'dust' },
+  { x: 54, y: 43, s: 0.65, r: 40, o: 0.8, kind: 'diamond' },
+  { x: 63, y: 29, s: 0.85, r: 8, o: 0.92, kind: 'sparkle' },
+  { x: 72, y: 39, s: 0.38, r: 0, o: 0.62, kind: 'dust' },
+  { x: 81, y: 48, s: 0.7, r: -24, o: 0.84, kind: 'glint' },
+  { x: 91, y: 34, s: 0.5, r: 18, o: 0.74, kind: 'diamond' },
+  { x: 5, y: 58, s: 0.4, r: 0, o: 0.65, kind: 'dust' },
+  { x: 15, y: 66, s: 0.8, r: 14, o: 0.9, kind: 'sparkle' },
+  { x: 25, y: 56, s: 0.55, r: 35, o: 0.76, kind: 'diamond' },
+  { x: 34, y: 68, s: 0.35, r: 0, o: 0.6, kind: 'dust' },
+  { x: 43, y: 59, s: 0.9, r: 0, o: 0.88, kind: 'glint' },
+  { x: 52, y: 71, s: 0.42, r: 0, o: 0.68, kind: 'dust' },
+  { x: 61, y: 62, s: 0.72, r: -15, o: 0.85, kind: 'sparkle' },
+  { x: 70, y: 54, s: 0.48, r: 22, o: 0.72, kind: 'diamond' },
+  { x: 79, y: 69, s: 0.36, r: 0, o: 0.62, kind: 'dust' },
+  { x: 88, y: 60, s: 0.85, r: 10, o: 0.92, kind: 'sparkle' },
+  { x: 96, y: 67, s: 0.4, r: 0, o: 0.65, kind: 'dust' },
+  { x: 11, y: 82, s: 0.65, r: 30, o: 0.82, kind: 'diamond' },
+  { x: 21, y: 91, s: 0.38, r: 0, o: 0.6, kind: 'dust' },
+  { x: 30, y: 79, s: 0.88, r: 0, o: 0.9, kind: 'glint' },
+  { x: 40, y: 93, s: 0.45, r: 0, o: 0.7, kind: 'dust' },
+  { x: 49, y: 84, s: 0.78, r: -20, o: 0.86, kind: 'sparkle' },
+  { x: 58, y: 95, s: 0.35, r: 0, o: 0.58, kind: 'dust' },
+  { x: 67, y: 81, s: 0.6, r: 42, o: 0.78, kind: 'diamond' },
+  { x: 76, y: 92, s: 0.82, r: 16, o: 0.9, kind: 'sparkle' },
+  { x: 86, y: 83, s: 0.42, r: 0, o: 0.68, kind: 'dust' },
+  { x: 94, y: 91, s: 0.7, r: 0, o: 0.84, kind: 'glint' },
+  { x: 3, y: 22, s: 0.34, r: 0, o: 0.55, kind: 'dust' },
+  { x: 59, y: 3, s: 0.4, r: 0, o: 0.66, kind: 'dust' },
+  { x: 97, y: 45, s: 0.35, r: 0, o: 0.6, kind: 'dust' },
+  { x: 18, y: 74, s: 0.4, r: 0, o: 0.66, kind: 'dust' },
+];
 
 function buildGoldFlecksDataUri(darkTheme: boolean): string {
-  const c0 = darkTheme ? '#FFF59E' : '#FFE869';
-  const c2 = darkTheme ? '#C9A400' : '#0058A3';
-  const nodes = GOLD_FLECKS.map((f) => {
-    const opacity = (darkTheme ? f.o : f.o * 0.72).toFixed(2);
+  const cLight = darkTheme ? '#FFFDE7' : '#FEF08A';
+  const cMid = '#FFDB00';
+  const cDeep = darkTheme ? '#FACC15' : '#EAB308';
+  const nodes = YELLOW_GLITTER_SPECKS.map((f) => {
+    const opacity = (darkTheme ? f.o : f.o * 0.82).toFixed(2);
     const shapeSvg =
-      f.shape === 'leaf'
-        ? '<path d="M-1.5,-0.5 L0.4,-1.3 L1.8,-0.2 L1.1,1.1 L-0.9,1.2 Z" fill="url(#g)"/>'
-        : f.shape === 'shard'
-        ? '<path d="M-1.3,-0.3 L0.8,-0.9 L1.4,0.4 L-0.4,0.9 Z" fill="url(#g)"/>'
-        : '<circle cx="0" cy="0" r="0.65" fill="url(#g)"/>';
+      f.kind === 'sparkle'
+        ? '<path d="M0,-1.55 Q0.18,-0.18 1.55,0 Q0.18,0.18 0,1.55 Q-0.18,0.18 -1.55,0 Q-0.18,-0.18 0,-1.55 Z" fill="url(#g)"/><circle cx="0" cy="0" r="0.34" fill="#FFFFFF" opacity="0.85"/>'
+        : f.kind === 'glint'
+        ? '<path d="M0,-1.25 L0.22,-0.22 L1.25,0 L0.22,0.22 L0,1.25 L-0.22,0.22 L-1.25,0 L-0.22,-0.22 Z" fill="url(#g)"/>'
+        : f.kind === 'diamond'
+        ? '<polygon points="0,-0.85 0.65,0 0,0.85 -0.65,0" fill="url(#g)"/>'
+        : '<circle cx="0" cy="0" r="0.45" fill="url(#g)"/>';
     return `<g transform="translate(${f.x} ${f.y}) rotate(${f.r}) scale(${f.s})" opacity="${opacity}">${shapeSvg}</g>`;
   }).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${c0}"/><stop offset="52%" stop-color="#FFDB00"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>${nodes}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><radialGradient id="g" cx="40%" cy="40%" r="65%"><stop offset="0%" stop-color="${cLight}"/><stop offset="55%" stop-color="${cMid}"/><stop offset="100%" stop-color="${cDeep}"/></radialGradient></defs>${nodes}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 

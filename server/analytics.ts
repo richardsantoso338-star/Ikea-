@@ -1,4 +1,4 @@
-import { ServerCrmDatabase, ServerStoreOrder } from './seed.ts';
+import type { ServerCrmDatabase, ServerStoreOrder } from './seed.ts';
 
 const MONTH_MAP: Record<string, number> = {
   jan: 0,
@@ -91,10 +91,11 @@ interface TimeBucket {
 }
 
 function buildRangeAndBuckets(
-  mode: 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom' | '7d' | '30d' | '1y',
+  mode: 'all' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom' | '7d' | '30d' | '1y',
   customStart: string,
   customEnd: string,
-  nowMs: number
+  nowMs: number,
+  earliestDataMs?: number
 ) {
   const endOfDay = new Date(nowMs);
   endOfDay.setHours(23, 59, 59, 999);
@@ -102,7 +103,18 @@ function buildRangeAndBuckets(
   let startMs: number;
   let rangeLabel: string;
 
-  if (mode === 'daily') {
+  if (mode === 'all') {
+    const fallbackStart = new Date(endMs);
+    fallbackStart.setDate(fallbackStart.getDate() - 89);
+    const minTs =
+      typeof earliestDataMs === 'number' && Number.isFinite(earliestDataMs) && earliestDataMs < endMs
+        ? earliestDataMs
+        : fallbackStart.getTime();
+    const s = new Date(minTs);
+    s.setHours(0, 0, 0, 0);
+    startMs = s.getTime();
+    rangeLabel = 'Semua Transaksi';
+  } else if (mode === 'daily') {
     const s = new Date(endMs);
     s.setHours(0, 0, 0, 0);
     startMs = s.getTime();
@@ -159,11 +171,16 @@ function buildRangeAndBuckets(
       bEnd.setHours(slot.h2 === 24 ? 23 : slot.h2, slot.h2 === 24 ? 59 : 0, slot.h2 === 24 ? 59 : 0, slot.h2 === 24 ? 999 : 0);
       buckets.push({ label: slot.label, startMs: bStart.getTime(), endMs: bEnd.getTime() - (slot.h2 === 24 ? 0 : 1) });
     }
-  } else if (mode === 'yearly' || mode === '1y' || (mode === 'custom' && spanMs > 90 * 86400000)) {
+  } else if (
+    mode === 'yearly' ||
+    mode === '1y' ||
+    (mode === 'all' && spanMs > 65 * 86400000) ||
+    (mode === 'custom' && spanMs > 90 * 86400000)
+  ) {
     const cursor = new Date(startMs);
     cursor.setDate(1);
     cursor.setHours(0, 0, 0, 0);
-    while (cursor.getTime() <= endMs && buckets.length < 18) {
+    while (cursor.getTime() <= endMs && buckets.length < 24) {
       const bStart = Math.max(startMs, cursor.getTime());
       const nextMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
       const bEnd = Math.min(endMs, nextMonth.getTime() - 1);
@@ -190,22 +207,25 @@ function buildRangeAndBuckets(
 
 export function computeAdminSalesAnalytics(
   db: ServerCrmDatabase,
-  period: 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom',
+  period: 'all' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom',
   customStart = '',
   customEnd = ''
 ) {
   const nowMs = Date.now();
-  const { startMs, endMs, prevStartMs, prevEndMs, buckets, rangeLabel } = buildRangeAndBuckets(
-    period,
-    customStart,
-    customEnd,
-    nowMs
-  );
-
   const timedOrders = db.orders.map((order) => ({
     order,
     ms: parseDateMs(order.createdAt, order.createdAtMs, nowMs),
   }));
+  const earliestMs =
+    timedOrders.length > 0 ? Math.min(...timedOrders.map((o) => o.ms)) : undefined;
+
+  const { startMs, endMs, prevStartMs, prevEndMs, buckets, rangeLabel } = buildRangeAndBuckets(
+    period,
+    customStart,
+    customEnd,
+    nowMs,
+    earliestMs
+  );
 
   const ordersInPeriod = timedOrders.filter((o) => o.ms >= startMs && o.ms <= endMs);
   const ordersInPrev = timedOrders.filter((o) => o.ms >= prevStartMs && o.ms <= prevEndMs);
@@ -621,5 +641,256 @@ export function computeAdminEmployeePerformance(
     },
     employees: employeeMetrics,
     trendSeries,
+  };
+}
+
+function normalizePhoneDigits(phone?: string): string {
+  return (phone || '').replace(/\D/g, '');
+}
+
+export function computeAdminPurchaseInsights(
+  db: ServerCrmDatabase,
+  period: 'all' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom',
+  customStart = '',
+  customEnd = ''
+) {
+  const nowMs = Date.now();
+
+  const timedB2cOrders = db.orders.map((order) => ({
+    order,
+    ms: parseDateMs(order.createdAt, order.createdAtMs, nowMs),
+  }));
+
+  const nonArchivedB2b = db.b2bCompanies.filter((c) => !c.isArchived);
+  const approvedB2b = nonArchivedB2b.filter((c) => c.isCustomer);
+  const prospectB2b = nonArchivedB2b.filter((c) => !c.isCustomer);
+
+  const allB2bOrderEntries = approvedB2b.flatMap((comp) =>
+    (Array.isArray(comp.orders) ? comp.orders : []).map((ord) => ({
+      company: comp,
+      order: ord,
+      ms: parseDateMs(ord.orderDate || ord.createdAt, ord.orderDateMs, nowMs),
+    }))
+  );
+
+  const allTimestamps = [
+    ...timedB2cOrders.map((x) => x.ms),
+    ...allB2bOrderEntries.map((x) => x.ms),
+  ];
+  const earliestMs = allTimestamps.length > 0 ? Math.min(...allTimestamps) : undefined;
+
+  const { startMs, endMs, buckets, rangeLabel } = buildRangeAndBuckets(
+    period,
+    customStart,
+    customEnd,
+    nowMs,
+    earliestMs
+  );
+
+  const inRange = (ms: number) => ms >= startMs && ms <= endMs;
+
+  // 1. B2C Insights (Summary + Personal)
+  const b2cOrdersInPeriod = timedB2cOrders.filter((x) => inRange(x.ms));
+  const b2cPaidPeriod = b2cOrdersInPeriod.filter((x) => x.order.paymentStatus === 'Lunas');
+  const b2cPendingPeriod = b2cOrdersInPeriod.filter(
+    (x) => x.order.paymentStatus === 'Menunggu Pembayaran'
+  );
+
+  const b2cTrendSeries = buckets.map((b) => {
+    const inBucket = b2cOrdersInPeriod.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+    const paidBucket = inBucket.filter((x) => x.order.paymentStatus === 'Lunas');
+    return {
+      label: b.label,
+      revenue: paidBucket.reduce((s, x) => s + x.order.totalAmount, 0),
+      ordersCount: inBucket.length,
+      unitsSold: paidBucket.reduce(
+        (s, x) => s + x.order.items.reduce((isum, i) => isum + i.qty, 0),
+        0
+      ),
+    };
+  });
+
+  const b2cCustomerRows = db.b2cCustomers
+    .map((cust) => {
+      const emailLower = (cust.email || '').trim().toLowerCase();
+      const phoneDigits = normalizePhoneDigits(cust.phone);
+      const custOrders = timedB2cOrders
+        .filter(({ order, ms }) => {
+          if (!inRange(ms)) return false;
+          if (order.customerId && order.customerId === cust.id) return true;
+          if (emailLower && (order.customerEmail || '').trim().toLowerCase() === emailLower) {
+            return true;
+          }
+          const ordDigits = normalizePhoneDigits(order.customerPhone);
+          return Boolean(phoneDigits && ordDigits && ordDigits === phoneDigits);
+        })
+        .sort((a, b) => b.ms - a.ms);
+
+      const paid = custOrders.filter((x) => x.order.paymentStatus === 'Lunas');
+      const pending = custOrders.filter(
+        (x) => x.order.paymentStatus === 'Menunggu Pembayaran'
+      );
+      const canceled = custOrders.filter(
+        (x) => x.order.paymentStatus === 'Dibatalkan' || x.order.orderStatus === 'Dibatalkan'
+      );
+
+      const totalUnits = custOrders
+        .filter((x) => x.order.paymentStatus !== 'Dibatalkan')
+        .reduce(
+          (s, x) => s + x.order.items.reduce((isum, item) => isum + item.qty, 0),
+          0
+        );
+
+      const trendSeries = buckets.map((b) => {
+        const inBucket = custOrders.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+        const paidBucket = inBucket.filter((x) => x.order.paymentStatus === 'Lunas');
+        return {
+          label: b.label,
+          revenue: paidBucket.reduce((s, x) => s + x.order.totalAmount, 0),
+          ordersCount: inBucket.length,
+          unitsSold: paidBucket.reduce(
+            (s, x) => s + x.order.items.reduce((isum, item) => isum + item.qty, 0),
+            0
+          ),
+        };
+      });
+
+      return {
+        customerId: cust.id,
+        customerCode: cust.customerCode,
+        fullName: cust.fullName,
+        email: cust.email,
+        phone: cust.phone,
+        city: cust.city,
+        loyaltyTier: cust.manualLoyaltyTier || 'Member Baru',
+        totalOrders: custOrders.length,
+        paidOrders: paid.length,
+        pendingOrders: pending.length,
+        canceledOrders: canceled.length,
+        totalUnits,
+        totalPaidSpendIdr: paid.reduce((s, x) => s + x.order.totalAmount, 0),
+        pendingSpendIdr: pending.reduce((s, x) => s + x.order.totalAmount, 0),
+        lastOrderAt: custOrders[0]?.order.createdAt || '-',
+        orders: custOrders.map((x) => x.order),
+        trendSeries,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.totalPaidSpendIdr - a.totalPaidSpendIdr ||
+        b.totalOrders - a.totalOrders ||
+        a.fullName.localeCompare(b.fullName)
+    );
+
+  // 2. B2B Insights (Strictly Admin Only — approved clients, order count, net spend, approval date)
+  const b2bOrdersInPeriod = allB2bOrderEntries.filter((x) => inRange(x.ms));
+
+  const b2bTrendSeries = buckets.map((b) => {
+    const inBucket = b2bOrdersInPeriod.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+    return {
+      label: b.label,
+      netRevenue: inBucket.reduce((s, x) => s + x.order.netAmountIdr, 0),
+      ordersCount: inBucket.length,
+      unitsSold: inBucket.reduce((s, x) => s + (x.order.qty || 0), 0),
+    };
+  });
+
+  const b2bCompanyRows = nonArchivedB2b
+    .map((comp) => {
+      const compOrders = (comp.isCustomer && Array.isArray(comp.orders) ? comp.orders : [])
+        .map((ord) => ({
+          order: ord,
+          ms: parseDateMs(ord.orderDate || ord.createdAt, ord.orderDateMs, nowMs),
+        }))
+        .filter((x) => inRange(x.ms))
+        .sort((a, b) => b.ms - a.ms);
+
+      const totalUnits = compOrders.reduce((s, x) => s + (x.order.qty || 0), 0);
+      const totalGrossIdr = compOrders.reduce((s, x) => s + (x.order.grossAmountIdr || 0), 0);
+      const totalNetIdr = compOrders.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0);
+      const totalDiscountSavedIdr = Math.max(0, totalGrossIdr - totalNetIdr);
+
+      const trendSeries = buckets.map((b) => {
+        const inBucket = compOrders.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+        return {
+          label: b.label,
+          netRevenue: inBucket.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+          ordersCount: inBucket.length,
+          unitsSold: inBucket.reduce((s, x) => s + (x.order.qty || 0), 0),
+        };
+      });
+
+      return {
+        companyId: comp.id,
+        ptName: comp.ptName,
+        brandName: comp.brandName,
+        industry: comp.industry,
+        city: comp.city,
+        assignedStaff: comp.assignedStaff,
+        isCustomer: comp.isCustomer,
+        prospectStatus: comp.prospectStatus,
+        approvedAt: comp.approvedAt || undefined,
+        convertedAt: comp.convertedAt || undefined,
+        convertedBy: comp.convertedBy || undefined,
+        estimatedValueIdr: comp.estimatedValueIdr,
+        orderCount: compOrders.length,
+        totalUnits,
+        totalGrossIdr,
+        totalNetIdr,
+        totalDiscountSavedIdr,
+        lastOrderDate: compOrders[0]?.order.orderDate || compOrders[0]?.order.createdAt || '-',
+        orders: compOrders.map((x) => x.order),
+        trendSeries,
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.isCustomer) - Number(a.isCustomer) ||
+        b.orderCount - a.orderCount ||
+        b.totalNetIdr - a.totalNetIdr
+    );
+
+  return {
+    period,
+    rangeLabel,
+    startMs,
+    endMs,
+    b2c: {
+      summary: {
+        totalCustomers: db.b2cCustomers.length,
+        activeBuyersCount: b2cCustomerRows.filter((c) => c.totalOrders > 0).length,
+        totalOrders: b2cOrdersInPeriod.length,
+        paidOrders: b2cPaidPeriod.length,
+        pendingOrders: b2cPendingPeriod.length,
+        totalUnits: b2cPaidPeriod.reduce(
+          (s, x) => s + x.order.items.reduce((isum, i) => isum + i.qty, 0),
+          0
+        ),
+        totalPaidSpendIdr: b2cPaidPeriod.reduce((s, x) => s + x.order.totalAmount, 0),
+        totalPendingSpendIdr: b2cPendingPeriod.reduce((s, x) => s + x.order.totalAmount, 0),
+      },
+      trendSeries: b2cTrendSeries,
+      customers: b2cCustomerRows,
+    },
+    b2b: {
+      summary: {
+        totalApprovedClients: approvedB2b.length,
+        totalProspects: prospectB2b.length,
+        totalB2bOrders: b2bOrdersInPeriod.length,
+        paidOrTerminOrders: b2bOrdersInPeriod.filter(
+          (x) => x.order.paymentStatus === 'Lunas' || x.order.paymentStatus === 'Termin B2B'
+        ).length,
+        totalUnits: b2bOrdersInPeriod.reduce((s, x) => s + (x.order.qty || 0), 0),
+        totalGrossIdr: b2bOrdersInPeriod.reduce((s, x) => s + (x.order.grossAmountIdr || 0), 0),
+        totalNetIdr: b2bOrdersInPeriod.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+        totalDiscountSavedIdr: b2bOrdersInPeriod.reduce(
+          (s, x) =>
+            s + Math.max(0, (x.order.grossAmountIdr || 0) - (x.order.netAmountIdr || 0)),
+          0
+        ),
+      },
+      trendSeries: b2bTrendSeries,
+      companies: b2bCompanyRows,
+    },
   };
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Lock, MessageSquarePlus, Send, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Lock, MessageSquarePlus, Send, ShieldCheck, X } from 'lucide-react';
 import {
   ANONYMOUS_FEEDBACK_CATEGORIES,
   AnonymousFeedbackCategory,
@@ -61,18 +61,33 @@ export default function AnonymousFeedbackModal({
     }
   };
 
+  const handleBackOrClose = () => {
+    setConfirmation(null);
+    setErrorMsg(null);
+    onClose();
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3.5"
+      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3.5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="anon-feedback-title"
     >
       <div
-        className={`w-full max-w-lg rounded-2xl border ${t.border} ${t.surface} shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}
+        className={`w-full max-w-lg rounded-2xl border ${t.border} ${t.surface} shadow-2xl overflow-hidden flex flex-col max-h-[86dvh]`}
       >
-        <div className="px-4 py-3 border-b border-white/10 bg-[#0058A3] text-white flex items-center justify-between gap-2">
+        <div className="px-4 py-3 border-b border-white/10 bg-[#0058A3] text-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={handleBackOrClose}
+              className="p-1.5 rounded-lg hover:bg-white/15 transition-colors shrink-0"
+              title="Kembali"
+              aria-label="Kembali"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
             <MessageSquarePlus className="w-4 h-4 text-[#FFDB00] shrink-0" />
             <div className="min-w-0">
               <h3 id="anon-feedback-title" className="text-sm font-extrabold truncate">
@@ -85,19 +100,16 @@ export default function AnonymousFeedbackModal({
           </div>
           <button
             type="button"
-            onClick={() => {
-              setConfirmation(null);
-              setErrorMsg(null);
-              onClose();
-            }}
+            onClick={handleBackOrClose}
             className="p-1.5 rounded-lg hover:bg-white/15 transition-colors shrink-0"
-            aria-label="Tutup form Masukan untuk Perusahaan"
+            title="Kembali / Tutup"
+            aria-label="Kembali / Tutup form Masukan untuk Perusahaan"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto space-y-3.5">
+        <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
           <div
             className={`p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 flex items-start gap-2.5 text-xs`}
           >

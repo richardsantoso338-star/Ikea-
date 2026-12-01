@@ -6,7 +6,7 @@ import {
   StoreOrder,
 } from '../types/crm';
 
-export type AnalyticsPeriod = '7d' | '30d' | '1y' | 'custom';
+export type AnalyticsPeriod = 'all' | '7d' | '30d' | '1y' | 'custom';
 
 export type AnalyticsCategory =
   | 'sales'
@@ -149,7 +149,8 @@ export function computePeriodRange(
   period: AnalyticsPeriod,
   customStart: string,
   customEnd: string,
-  referenceNowMs: number
+  referenceNowMs: number,
+  earliestDataMs?: number
 ): {
   startMs: number;
   endMs: number;
@@ -164,7 +165,18 @@ export function computePeriodRange(
   let startMs: number;
   let rangeLabel: string;
 
-  if (period === '7d') {
+  if (period === 'all') {
+    const fallbackStart = new Date(endMs);
+    fallbackStart.setDate(fallbackStart.getDate() - 89);
+    const minTs =
+      typeof earliestDataMs === 'number' && Number.isFinite(earliestDataMs) && earliestDataMs < endMs
+        ? earliestDataMs
+        : fallbackStart.getTime();
+    const s = new Date(minTs);
+    s.setHours(0, 0, 0, 0);
+    startMs = s.getTime();
+    rangeLabel = 'Semua Transaksi';
+  } else if (period === '7d') {
     const s = new Date(endMs);
     s.setDate(s.getDate() - 6);
     s.setHours(0, 0, 0, 0);
@@ -203,11 +215,15 @@ export function computePeriodRange(
 
   const buckets: TimeBucket[] = [];
 
-  if (period === '1y' || (period === 'custom' && spanMs > 90 * 86400000)) {
+  if (
+    period === '1y' ||
+    (period === 'all' && spanMs > 65 * 86400000) ||
+    (period === 'custom' && spanMs > 90 * 86400000)
+  ) {
     const cursor = new Date(startMs);
     cursor.setDate(1);
     cursor.setHours(0, 0, 0, 0);
-    while (cursor.getTime() <= endMs && buckets.length < 18) {
+    while (cursor.getTime() <= endMs && buckets.length < 24) {
       const bStart = Math.max(startMs, cursor.getTime());
       const nextMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
       const bEnd = Math.min(endMs, nextMonth.getTime() - 1);
@@ -250,6 +266,7 @@ export interface CustomerSeriesPoint {
   newCustomers: number;
   cumulativeCustomers: number;
   newB2c: number;
+  cumulativeB2c: number;
   newB2b: number;
 }
 
@@ -296,7 +313,9 @@ export interface CrmAnalyticsSnapshot {
   totalB2cCustomers: number;
   totalB2bCustomers: number;
   newCustomersInPeriod: number;
+  newB2cInPeriodCount: number;
   activeCustomersCount: number;
+  activeB2cCustomersCount: number;
   inactiveCustomersCount: number;
   totalOrdersInPeriod: number;
   paidOrdersInPeriod: number;
@@ -342,17 +361,40 @@ export function computeCrmAnalytics(
   customEnd: string
 ): CrmAnalyticsSnapshot {
   const nowMs = Date.now();
-  const { startMs, endMs, prevStartMs, prevEndMs, buckets, rangeLabel } =
-    computePeriodRange(period, customStart, customEnd, nowMs);
+  const activeB2bList = db.b2bCompanies.filter((c) => !c.isArchived);
 
-  const inRange = (ms: number) => ms >= startMs && ms <= endMs;
-  const inPrevRange = (ms: number) => ms >= prevStartMs && ms <= prevEndMs;
-
-  // 1. Orders with resolved timestamps
   const timedOrders = db.orders.map((o) => ({
     order: o,
     ms: parseCrmDateMs(o.createdAt, o.createdAtMs, nowMs),
   }));
+  const timedB2c = db.b2cCustomers.map((c) => ({
+    customer: c,
+    ms: parseCrmDateMs(c.createdAt, c.createdAtMs, nowMs),
+  }));
+  const timedB2b = activeB2bList.map((c) => ({
+    company: c,
+    ms: parseCrmDateMs(c.createdAt, c.createdAtMs, nowMs),
+  }));
+  const timedComplaints = db.complaints.map((c) => ({
+    complaint: c,
+    ms: c.createdAtMs || parseCrmDateMs(c.createdAt, undefined, nowMs),
+  }));
+
+  const allMs = [
+    ...timedOrders.map((x) => x.ms),
+    ...timedB2c.map((x) => x.ms),
+    ...timedB2b.map((x) => x.ms),
+    ...timedComplaints.map((x) => x.ms),
+  ];
+  const earliestMs = allMs.length > 0 ? Math.min(...allMs) : undefined;
+
+  const { startMs, endMs, prevStartMs, prevEndMs, buckets, rangeLabel } =
+    computePeriodRange(period, customStart, customEnd, nowMs, earliestMs);
+
+  const inRange = (ms: number) => ms >= startMs && ms <= endMs;
+  const inPrevRange = (ms: number) => ms >= prevStartMs && ms <= prevEndMs;
+
+  // 1. Orders in period
   const ordersInPeriod = timedOrders.filter((x) => inRange(x.ms));
   const ordersInPrev = timedOrders.filter((x) => inPrevRange(x.ms));
 
@@ -372,32 +414,22 @@ export function computeCrmAnalytics(
   );
 
   // 2. Customers (B2C + B2B non-archived)
-  const activeB2bList = db.b2bCompanies.filter((c) => !c.isArchived);
-  const timedB2c = db.b2cCustomers.map((c) => ({
-    customer: c,
-    ms: parseCrmDateMs(c.createdAt, c.createdAtMs, nowMs),
-  }));
-  const timedB2b = activeB2bList.map((c) => ({
-    company: c,
-    ms: parseCrmDateMs(c.createdAt, c.createdAtMs, nowMs),
-  }));
-
   const newB2cInPeriod = timedB2c.filter((x) => inRange(x.ms));
   const newB2bInPeriod = timedB2b.filter((x) => inRange(x.ms));
-  const newCustomersInPeriod = newB2cInPeriod.length + newB2bInPeriod.length;
+  const newB2cInPeriodCount = newB2cInPeriod.length;
+  const newCustomersInPeriod = newB2cInPeriodCount + newB2bInPeriod.length;
 
+  const activeB2cCustomersCount = db.b2cCustomers.filter(
+    (c) => c.crmStatus === 'Active'
+  ).length;
   const activeCustomersCount =
-    db.b2cCustomers.filter((c) => c.crmStatus === 'Active').length +
+    activeB2cCustomersCount +
     activeB2bList.filter((c) => c.isCustomer).length;
   const inactiveCustomersCount = db.b2cCustomers.filter(
     (c) => c.crmStatus !== 'Active'
   ).length;
 
   // 3. Complaints in period
-  const timedComplaints = db.complaints.map((c) => ({
-    complaint: c,
-    ms: c.createdAtMs || parseCrmDateMs(c.createdAt, undefined, nowMs),
-  }));
   const complaintsInPeriod = timedComplaints.filter((x) => inRange(x.ms));
 
   const unresolvedComplaintsInPeriod = complaintsInPeriod.filter(
@@ -471,14 +503,14 @@ export function computeCrmAnalytics(
   const customerSeries: CustomerSeriesPoint[] = buckets.map((b) => {
     const b2cNew = timedB2c.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs).length;
     const b2bNew = timedB2b.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs).length;
-    const cumTotal =
-      timedB2c.filter((x) => x.ms <= b.endMs).length +
-      timedB2b.filter((x) => x.ms <= b.endMs).length;
+    const cumB2c = timedB2c.filter((x) => x.ms <= b.endMs).length;
+    const cumTotal = cumB2c + timedB2b.filter((x) => x.ms <= b.endMs).length;
     return {
       label: b.label,
       newCustomers: b2cNew + b2bNew,
       cumulativeCustomers: cumTotal,
       newB2c: b2cNew,
+      cumulativeB2c: cumB2c,
       newB2b: b2bNew,
     };
   });
@@ -704,7 +736,9 @@ export function computeCrmAnalytics(
     totalB2cCustomers: db.b2cCustomers.length,
     totalB2bCustomers: activeB2bList.length,
     newCustomersInPeriod,
+    newB2cInPeriodCount,
     activeCustomersCount,
+    activeB2cCustomersCount,
     inactiveCustomersCount,
     totalOrdersInPeriod: ordersInPeriod.length,
     paidOrdersInPeriod: paidOrdersPeriod.length,
@@ -740,5 +774,99 @@ export function computeCrmAnalytics(
     b2bPipelineValueIdr,
     b2bConvertedCount: b2bConvertedList.length,
     b2bProspectsCount: b2bProspectsList.length,
+  };
+}
+
+export interface CustomerPersonalAnalytics {
+  customer: B2cCustomer;
+  rangeLabel: string;
+  totalOrders: number;
+  paidOrders: number;
+  pendingOrders: number;
+  totalUnits: number;
+  totalPaidSpendIdr: number;
+  pendingSpendIdr: number;
+  orders: StoreOrder[];
+  trendSeries: {
+    label: string;
+    revenue: number;
+    ordersCount: number;
+    unitsSold: number;
+  }[];
+}
+
+export function computeCustomerPersonalAnalytics(
+  db: MagnumCrmDatabase,
+  customerId: number,
+  period: AnalyticsPeriod,
+  customStart: string,
+  customEnd: string
+): CustomerPersonalAnalytics | null {
+  const customer = db.b2cCustomers.find((c) => c.id === customerId);
+  if (!customer) return null;
+
+  const nowMs = Date.now();
+  const timedOrders = db.orders.map((o) => ({
+    order: o,
+    ms: parseCrmDateMs(o.createdAt, o.createdAtMs, nowMs),
+  }));
+
+  const earliestMs =
+    timedOrders.length > 0 ? Math.min(...timedOrders.map((x) => x.ms)) : undefined;
+
+  const { startMs, endMs, buckets, rangeLabel } = computePeriodRange(
+    period,
+    customStart,
+    customEnd,
+    nowMs,
+    earliestMs
+  );
+
+  const emailLower = (customer.email || '').trim().toLowerCase();
+  const phoneDigits = (customer.phone || '').replace(/\D/g, '');
+
+  const custOrders = timedOrders
+    .filter(({ order, ms }) => {
+      if (ms < startMs || ms > endMs) return false;
+      if (order.customerId && order.customerId === customer.id) return true;
+      if (emailLower && (order.customerEmail || '').trim().toLowerCase() === emailLower) {
+        return true;
+      }
+      const ordDigits = (order.customerPhone || '').replace(/\D/g, '');
+      return Boolean(phoneDigits && ordDigits && ordDigits === phoneDigits);
+    })
+    .sort((a, b) => b.ms - a.ms);
+
+  const paid = custOrders.filter((x) => x.order.paymentStatus === 'Lunas');
+  const pending = custOrders.filter((x) => x.order.paymentStatus === 'Menunggu Pembayaran');
+  const totalUnits = custOrders
+    .filter((x) => x.order.paymentStatus !== 'Dibatalkan')
+    .reduce((s, x) => s + x.order.items.reduce((isum, item) => isum + item.qty, 0), 0);
+
+  const trendSeries = buckets.map((b) => {
+    const inBucket = custOrders.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+    const paidBucket = inBucket.filter((x) => x.order.paymentStatus === 'Lunas');
+    return {
+      label: b.label,
+      revenue: paidBucket.reduce((s, x) => s + x.order.totalAmount, 0),
+      ordersCount: inBucket.length,
+      unitsSold: paidBucket.reduce(
+        (s, x) => s + x.order.items.reduce((isum, item) => isum + item.qty, 0),
+        0
+      ),
+    };
+  });
+
+  return {
+    customer,
+    rangeLabel,
+    totalOrders: custOrders.length,
+    paidOrders: paid.length,
+    pendingOrders: pending.length,
+    totalUnits,
+    totalPaidSpendIdr: paid.reduce((s, x) => s + x.order.totalAmount, 0),
+    pendingSpendIdr: pending.reduce((s, x) => s + x.order.totalAmount, 0),
+    orders: custOrders.map((x) => x.order),
+    trendSeries,
   };
 }

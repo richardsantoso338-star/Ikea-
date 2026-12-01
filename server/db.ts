@@ -2,7 +2,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildInitialServerDb, ServerCrmDatabase, ServerUserRecord } from './seed.ts';
+import {
+  buildExpandedB2bCompanies,
+  buildExpandedB2cCustomers,
+  buildExpandedDemoOrders,
+  buildExpandedWorkSchedules,
+  buildInitialServerDb,
+  randomStock10To20,
+  syncOverdueWorkNotifications,
+} from './seed.ts';
+import type { ServerCrmDatabase, ServerUserRecord } from './seed.ts';
 
 const IS_SERVERLESS_RO = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION
@@ -278,10 +287,124 @@ function ensureInitialStaffSeed(db: ServerCrmDatabase): ServerCrmDatabase {
     changed = true;
   }
 
+  if (ensureMinimumDemoEntities(db)) {
+    changed = true;
+  }
+
   if (changed) {
     writeJsonAtomic(CRM_DB_FILE, db);
   }
   return db;
+}
+
+function ensureMinimumDemoEntities(db: ServerCrmDatabase): boolean {
+  let changed = false;
+  const nowMs = Date.now();
+
+  if (!Array.isArray(db.b2cCustomers)) {
+    db.b2cCustomers = [];
+    changed = true;
+  }
+  if (!Array.isArray(db.orders)) {
+    db.orders = [];
+    changed = true;
+  }
+  if (!Array.isArray(db.b2bCompanies)) {
+    db.b2bCompanies = [];
+    changed = true;
+  }
+
+  const expandedCustomers = buildExpandedB2cCustomers(nowMs);
+  for (const cust of expandedCustomers) {
+    const emailLower = cust.email.trim().toLowerCase();
+    const exists = db.b2cCustomers.some(
+      (c) => (c.email || '').trim().toLowerCase() === emailLower
+    );
+    if (!exists) {
+      const usedIds = new Set(db.b2cCustomers.map((c) => c.id));
+      const nextId = usedIds.has(cust.id)
+        ? db.b2cCustomers.reduce((m, c) => Math.max(m, c.id), 0) + 1
+        : cust.id;
+      db.b2cCustomers.push({
+        ...cust,
+        id: nextId,
+        customerCode: `CUST-B2C-${String(nextId).padStart(4, '0')}`,
+      });
+      changed = true;
+    }
+  }
+
+  const emailToCustomerId = new Map<string, number>();
+  for (const c of db.b2cCustomers) {
+    if (c.email) {
+      emailToCustomerId.set(c.email.trim().toLowerCase(), c.id);
+    }
+  }
+
+  const expandedOrders = buildExpandedDemoOrders(nowMs);
+  for (const ord of expandedOrders) {
+    const exists = db.orders.some((o) => o.orderNumber === ord.orderNumber);
+    if (!exists) {
+      const resolvedCustomerId =
+        emailToCustomerId.get((ord.customerEmail || '').trim().toLowerCase()) ??
+        ord.customerId;
+      db.orders.push({
+        ...ord,
+        customerId: resolvedCustomerId,
+      });
+      changed = true;
+    }
+  }
+
+  const expandedCompanies = buildExpandedB2bCompanies(nowMs);
+  for (const comp of expandedCompanies) {
+    const ptLower = comp.ptName.trim().toLowerCase();
+    const exists = db.b2bCompanies.some(
+      (c) => (c.ptName || '').trim().toLowerCase() === ptLower
+    );
+    if (!exists) {
+      const usedIds = new Set(db.b2bCompanies.map((c) => c.id));
+      const nextId = usedIds.has(comp.id)
+        ? db.b2bCompanies.reduce((m, c) => Math.max(m, c.id), 0) + 1
+        : comp.id;
+      db.b2bCompanies.push({
+        ...comp,
+        id: nextId,
+      });
+      changed = true;
+    }
+  }
+
+  if (!db.stockRandomized1020Applied && Array.isArray(db.products)) {
+    db.products = db.products.map((p) => ({
+      ...p,
+      stock: randomStock10To20(),
+    }));
+    db.stockRandomized1020Applied = true;
+    changed = true;
+  }
+
+  if (!Array.isArray(db.workSchedules) || db.workSchedules.length === 0) {
+    db.workSchedules = buildExpandedWorkSchedules(db.b2bCompanies, nowMs);
+    changed = true;
+  }
+
+  if (!Array.isArray(db.workNotifications)) {
+    db.workNotifications = [];
+    changed = true;
+  }
+
+  const syncedNotifs = syncOverdueWorkNotifications(
+    db.workSchedules,
+    db.workNotifications,
+    nowMs
+  );
+  if (JSON.stringify(syncedNotifs) !== JSON.stringify(db.workNotifications)) {
+    db.workNotifications = syncedNotifs;
+    changed = true;
+  }
+
+  return changed;
 }
 
 export function getServerDb(): ServerCrmDatabase {
@@ -309,8 +432,17 @@ export function getServerDb(): ServerCrmDatabase {
 }
 
 export function saveServerDb(nextDb: ServerCrmDatabase): ServerCrmDatabase {
-  cachedDb = nextDb;
-  writeJsonAtomic(CRM_DB_FILE, nextDb);
+  const synced: ServerCrmDatabase = {
+    ...nextDb,
+    workSchedules: Array.isArray(nextDb.workSchedules) ? nextDb.workSchedules : [],
+    workNotifications: syncOverdueWorkNotifications(
+      Array.isArray(nextDb.workSchedules) ? nextDb.workSchedules : [],
+      Array.isArray(nextDb.workNotifications) ? nextDb.workNotifications : [],
+      Date.now()
+    ),
+  };
+  cachedDb = synced;
+  writeJsonAtomic(CRM_DB_FILE, synced);
   return cachedDb;
 }
 

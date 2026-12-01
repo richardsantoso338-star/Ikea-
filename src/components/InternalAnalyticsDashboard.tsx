@@ -6,6 +6,7 @@ import {
   AnalyticsCategory,
   AnalyticsPeriod,
   computeCrmAnalytics,
+  computeCustomerPersonalAnalytics,
   toInputDateValue,
 } from '../utils/analyticsEngine';
 import {
@@ -44,7 +45,7 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
   onShowToast,
 }: InternalAnalyticsDashboardProps) {
   const isAdmin = userRole === 'admin';
-  const [period, setPeriod] = useState<AnalyticsPeriod>('30d');
+  const [period, setPeriod] = useState<AnalyticsPeriod>('all');
   const [customStart, setCustomStart] = useState<string>(() =>
     toInputDateValue(Date.now() - 29 * 86400000)
   );
@@ -54,11 +55,43 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
   // Interactive selection state inside charts
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
   const [selectedSliceKey, setSelectedSliceKey] = useState<string | null>(null);
+  const [selectedB2cCustomerId, setSelectedB2cCustomerId] = useState<number | null>(null);
 
   const analytics = useMemo(
     () => computeCrmAnalytics(db, period, customStart, customEnd),
     [db, period, customStart, customEnd]
   );
+
+  const b2cCustomerSummaries = useMemo(() => {
+    return db.b2cCustomers.map((c) => {
+      const emailLower = (c.email || '').trim().toLowerCase();
+      const phoneDigits = (c.phone || '').replace(/\D/g, '');
+      const orders = db.orders.filter((o) => {
+        if (o.customerId && o.customerId === c.id) return true;
+        if (emailLower && (o.customerEmail || '').trim().toLowerCase() === emailLower) return true;
+        const ordDigits = (o.customerPhone || '').replace(/\D/g, '');
+        return Boolean(phoneDigits && ordDigits && ordDigits === phoneDigits);
+      });
+      return {
+        customer: c,
+        orderCount: orders.length,
+        paidSpend: orders
+          .filter((o) => o.paymentStatus === 'Lunas')
+          .reduce((s, o) => s + o.totalAmount, 0),
+      };
+    });
+  }, [db.b2cCustomers, db.orders]);
+
+  const selectedB2cPersonal = useMemo(() => {
+    if (selectedB2cCustomerId === null) return null;
+    return computeCustomerPersonalAnalytics(
+      db,
+      selectedB2cCustomerId,
+      period,
+      customStart,
+      customEnd
+    );
+  }, [db, selectedB2cCustomerId, period, customStart, customEnd]);
 
   const handleChangePeriod = (next: AnalyticsPeriod) => {
     setPeriod(next);
@@ -176,10 +209,11 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
           onSelectKey={(k) => handleChangePeriod(k as AnalyticsPeriod)}
           role="tablist"
           ariaLabel="Filter Periode Analitik"
-          className="glass-segmented grid grid-cols-4 gap-1 p-1 rounded-xl"
+          className="glass-segmented grid grid-cols-5 gap-1 p-1 rounded-xl"
         >
           {(
             [
+              { id: 'all', label: 'Semua' },
               { id: '7d', label: '1 Minggu' },
               { id: '30d', label: '1 Bulan' },
               { id: '1y', label: '1 Tahun' },
@@ -192,7 +226,7 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
               role="tab"
               aria-selected={period === item.id}
               onClick={() => handleChangePeriod(item.id)}
-              className={`glass-segmented__option py-1.5 px-1.5 rounded-lg text-[10px] whitespace-nowrap ${
+              className={`glass-segmented__option py-1.5 px-1 rounded-lg text-[10px] whitespace-nowrap ${
                 period === item.id ? `font-extrabold ${t.primary}` : `font-semibold ${t.textSec}`
               }`}
             >
@@ -237,24 +271,30 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <div className={`glass-card glass-sheen p-3 rounded-2xl border ${t.border}`}>
           <div className="flex items-center justify-between">
-            <span className={`text-[10px] font-semibold ${t.textSec}`}>Total Pelanggan</span>
+            <span className={`text-[10px] font-semibold ${t.textSec}`}>
+              {isAdmin ? 'Total Pelanggan' : 'Total Pelanggan B2C'}
+            </span>
             <CrmCustomersIcon className={`w-4 h-4 ${t.primary}`} variant={userRole} />
           </div>
           <p className="text-base font-extrabold font-mono tabular-nums mt-1">
-            {analytics.totalCustomersAll}
+            {isAdmin ? analytics.totalCustomersAll : analytics.totalB2cCustomers}
           </p>
           <p className={`text-[10px] ${t.textSec}`}>
-            B2C {analytics.totalB2cCustomers} · B2B {analytics.totalB2bCustomers}
+            {isAdmin
+              ? `B2C ${analytics.totalB2cCustomers} · B2B ${analytics.totalB2bCustomers}`
+              : 'Data Pelanggan Retail (B2C)'}
           </p>
         </div>
 
         <div className={`glass-card glass-sheen p-3 rounded-2xl border ${t.border}`}>
           <div className="flex items-center justify-between">
-            <span className={`text-[10px] font-semibold ${t.textSec}`}>Pelanggan Baru</span>
+            <span className={`text-[10px] font-semibold ${t.textSec}`}>
+              {isAdmin ? 'Pelanggan Baru' : 'Pelanggan B2C Baru'}
+            </span>
             <CrmCustomersIcon className="w-4 h-4 text-emerald-400" active variant={userRole} />
           </div>
           <p className="text-base font-extrabold font-mono tabular-nums mt-1 text-emerald-400">
-            +{analytics.newCustomersInPeriod}
+            +{isAdmin ? analytics.newCustomersInPeriod : analytics.newB2cInPeriodCount}
           </p>
           <p className={`text-[10px] ${t.textSec}`}>Periode {analytics.rangeLabel}</p>
         </div>
@@ -363,105 +403,267 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
       {/* ================================================================= */}
       {category === 'sales' && (
         <div className="space-y-3">
-          <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
-            <div className="flex items-center justify-between">
+          {/* Registered B2C Customer Selector (Visible to Internal Team & Admin) */}
+          <div className={`glass-surface p-3 rounded-2xl border ${t.border} space-y-2`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-xs font-bold">Perkembangan Pendapatan (Area Chart)</h3>
+                <p className={`text-[10px] font-bold uppercase tracking-wider ${t.primary}`}>
+                  Grafik Personal Pelanggan B2C Terdaftar ({b2cCustomerSummaries.length} Akun)
+                </p>
                 <p className={`text-[10px] ${t.textSec}`}>
-                  Ketuk titik grafik untuk melihat detail transaksi periode tersebut
+                  Pilih nama pelanggan terdaftar (misal: Budi Santoso) untuk melihat grafik belanja mandirinya
                 </p>
               </div>
-              <span className={`text-xs font-mono font-bold ${t.primary}`}>
-                {formatIdr(analytics.totalRevenueInPeriod)}
-              </span>
-            </div>
-            <TremorAreaChart
-              t={t}
-              data={analytics.salesSeries.map((s) => ({ label: s.label, value: s.revenue }))}
-              selectedIndex={selectedPointIdx}
-              onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
-              valueFormatter={formatIdr}
-              primaryColor={primaryChartColor}
-            />
-          </div>
-
-          <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
-            <h3 className="text-xs font-bold">Perbandingan Antarperiode & Volume Transaksi</h3>
-            <TremorLineChart
-              t={t}
-              data={analytics.salesSeries.map((s) => ({
-                label: s.label,
-                value: s.revenue,
-                secondaryValue: s.prevRevenue,
-              }))}
-              selectedIndex={selectedPointIdx}
-              onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
-              primaryLabel="Pendapatan Periode Ini"
-              secondaryLabel="Periode Sebelumnya"
-              primaryColor={primaryChartColor}
-              secondaryColor="#94A3B8"
-              secondaryDashed
-              valueFormatter={formatIdr}
-            />
-            <TremorBarChart
-              t={t}
-              data={analytics.salesSeries.map((s) => ({
-                label: s.label,
-                value: s.transactions,
-                secondaryValue: s.itemsSold,
-              }))}
-              selectedIndex={selectedPointIdx}
-              onSelectBar={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
-              primaryLabel="Jumlah Transaksi"
-              secondaryLabel="Unit Terjual"
-              primaryColor={primaryChartColor}
-              secondaryColor="#60A5FA"
-            />
-          </div>
-
-          {selectedPointIdx !== null && analytics.salesSeries[selectedPointIdx] && (
-            <div className={`glass-surface p-3.5 rounded-2xl border border-[#0058A3]/55 space-y-2`}>
-              <div className="flex items-center justify-between">
-                <span className={`text-xs font-extrabold ${t.primary}`}>
-                  Detail Titik: {analytics.salesSeries[selectedPointIdx].label}
-                </span>
+              {selectedB2cPersonal && (
                 <button
                   type="button"
-                  onClick={() => setSelectedPointIdx(null)}
-                  className={`text-[10px] ${t.textSec} hover:underline`}
+                  onClick={() => setSelectedB2cCustomerId(null)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${t.border} ${t.surfaceVar}`}
                 >
-                  Tutup
+                  Tampilkan Semua
                 </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
-                <div>
-                  <span className={`block text-[9px] font-sans ${t.textSec}`}>Pendapatan</span>
-                  <strong>{formatIdr(analytics.salesSeries[selectedPointIdx].revenue)}</strong>
-                </div>
-                <div>
-                  <span className={`block text-[9px] font-sans ${t.textSec}`}>Transaksi</span>
-                  <strong>{analytics.salesSeries[selectedPointIdx].transactions}</strong>
-                </div>
-                <div>
-                  <span className={`block text-[9px] font-sans ${t.textSec}`}>Periode Lalu</span>
-                  <strong>{formatIdr(analytics.salesSeries[selectedPointIdx].prevRevenue)}</strong>
-                </div>
-              </div>
-              {analytics.salesSeries[selectedPointIdx].orders.length > 0 && (
-                <div className="space-y-1 pt-1 border-t border-white/10">
-                  {analytics.salesSeries[selectedPointIdx].orders.map((ord) => (
-                    <div
-                      key={ord.orderNumber}
-                      className="flex items-center justify-between text-[11px]"
-                    >
-                      <span className={`font-mono ${t.primary}`}>{ord.orderNumber}</span>
-                      <span className="truncate px-2">{ord.customerName}</span>
-                      <span className="font-mono font-bold">{formatIdr(ord.totalAmount)}</span>
-                    </div>
-                  ))}
-                </div>
               )}
             </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedB2cCustomerId(null);
+                  setSelectedPointIdx(null);
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                  selectedB2cCustomerId === null
+                    ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                    : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                }`}
+              >
+                Semua Pelanggan B2C
+              </button>
+              {b2cCustomerSummaries.map(({ customer, orderCount }) => {
+                const active = selectedB2cCustomerId === customer.id;
+                return (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedB2cCustomerId(active ? null : customer.id);
+                      setSelectedPointIdx(null);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                        : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                    }`}
+                  >
+                    {customer.fullName} ({orderCount}x)
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedB2cPersonal ? (
+            <>
+              <div className={`glass-card p-3.5 rounded-2xl border border-[#FFDB00]/65 space-y-2.5`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-extrabold">
+                      Grafik Belanja Personal: {selectedB2cPersonal.customer.fullName}
+                    </h3>
+                    <p className={`text-[10px] ${t.textSec}`}>
+                      {selectedB2cPersonal.customer.customerCode} · {selectedB2cPersonal.customer.city} ·{' '}
+                      {selectedB2cPersonal.rangeLabel}
+                    </p>
+                  </div>
+                  <span className={`text-xs font-mono tabular-nums font-extrabold ${t.primary}`}>
+                    {formatIdr(selectedB2cPersonal.totalPaidSpendIdr)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                    <p className={`text-[10px] ${t.textSec}`}>Total Order</p>
+                    <p className="font-mono font-extrabold tabular-nums">
+                      {selectedB2cPersonal.totalOrders}x ({selectedB2cPersonal.totalUnits} pcs)
+                    </p>
+                  </div>
+                  <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                    <p className={`text-[10px] ${t.textSec}`}>Order Lunas</p>
+                    <p className="font-mono font-extrabold tabular-nums text-emerald-400">
+                      {selectedB2cPersonal.paidOrders}
+                    </p>
+                  </div>
+                  <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                    <p className={`text-[10px] ${t.textSec}`}>Belanja Lunas</p>
+                    <p className={`font-mono font-extrabold tabular-nums ${t.primary}`}>
+                      {formatIdr(selectedB2cPersonal.totalPaidSpendIdr)}
+                    </p>
+                  </div>
+                  <div className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar}`}>
+                    <p className={`text-[10px] ${t.textSec}`}>Pending</p>
+                    <p className="font-mono font-extrabold tabular-nums text-amber-400">
+                      {formatIdr(selectedB2cPersonal.pendingSpendIdr)}
+                    </p>
+                  </div>
+                </div>
+
+                <TremorAreaChart
+                  t={t}
+                  data={selectedB2cPersonal.trendSeries.map((pt) => ({
+                    label: pt.label,
+                    value: pt.revenue,
+                  }))}
+                  selectedIndex={selectedPointIdx}
+                  onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
+                  valueFormatter={formatIdr}
+                  primaryColor={primaryChartColor}
+                />
+
+                <TremorBarChart
+                  t={t}
+                  data={selectedB2cPersonal.trendSeries.map((pt) => ({
+                    label: pt.label,
+                    value: pt.ordersCount,
+                    secondaryValue: pt.unitsSold,
+                  }))}
+                  selectedIndex={selectedPointIdx}
+                  onSelectBar={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
+                  primaryLabel="Jumlah Transaksi"
+                  secondaryLabel="Unit Dibeli"
+                  primaryColor="#0058A3"
+                  secondaryColor="#FFDB00"
+                />
+
+                {selectedB2cPersonal.orders.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-white/10">
+                    {selectedB2cPersonal.orders.map((ord) => (
+                      <div
+                        key={ord.orderNumber}
+                        className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar} flex items-center justify-between gap-2 text-[11px]`}
+                      >
+                        <div className="min-w-0">
+                          <span className={`font-mono font-bold ${t.primary}`}>
+                            {ord.orderNumber}
+                          </span>
+                          <p className="truncate font-semibold">
+                            {ord.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}
+                          </p>
+                          <p className={`text-[10px] ${t.textSec}`}>
+                            {ord.createdAt} · {ord.paymentStatus}
+                          </p>
+                        </div>
+                        <span className="font-mono font-bold tabular-nums shrink-0 text-emerald-400">
+                          {formatIdr(ord.totalAmount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-bold">Perkembangan Pendapatan (Area Chart)</h3>
+                    <p className={`text-[10px] ${t.textSec}`}>
+                      Ketuk titik grafik untuk melihat detail transaksi periode tersebut
+                    </p>
+                  </div>
+                  <span className={`text-xs font-mono font-bold ${t.primary}`}>
+                    {formatIdr(analytics.totalRevenueInPeriod)}
+                  </span>
+                </div>
+                <TremorAreaChart
+                  t={t}
+                  data={analytics.salesSeries.map((s) => ({ label: s.label, value: s.revenue }))}
+                  selectedIndex={selectedPointIdx}
+                  onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
+                  valueFormatter={formatIdr}
+                  primaryColor={primaryChartColor}
+                />
+              </div>
+
+              <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
+                <h3 className="text-xs font-bold">Perbandingan Antarperiode & Volume Transaksi</h3>
+                <TremorLineChart
+                  t={t}
+                  data={analytics.salesSeries.map((s) => ({
+                    label: s.label,
+                    value: s.revenue,
+                    secondaryValue: s.prevRevenue,
+                  }))}
+                  selectedIndex={selectedPointIdx}
+                  onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
+                  primaryLabel="Pendapatan Periode Ini"
+                  secondaryLabel="Periode Sebelumnya"
+                  primaryColor={primaryChartColor}
+                  secondaryColor="#94A3B8"
+                  secondaryDashed
+                  valueFormatter={formatIdr}
+                />
+                <TremorBarChart
+                  t={t}
+                  data={analytics.salesSeries.map((s) => ({
+                    label: s.label,
+                    value: s.transactions,
+                    secondaryValue: s.itemsSold,
+                  }))}
+                  selectedIndex={selectedPointIdx}
+                  onSelectBar={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
+                  primaryLabel="Jumlah Transaksi"
+                  secondaryLabel="Unit Terjual"
+                  primaryColor={primaryChartColor}
+                  secondaryColor="#60A5FA"
+                />
+              </div>
+
+              {selectedPointIdx !== null && analytics.salesSeries[selectedPointIdx] && (
+                <div className={`glass-surface p-3.5 rounded-2xl border border-[#0058A3]/55 space-y-2`}>
+                  <div className="flex items-center justify-between">
+                    <span className={`text-xs font-extrabold ${t.primary}`}>
+                      Detail Titik: {analytics.salesSeries[selectedPointIdx].label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPointIdx(null)}
+                      className={`text-[10px] ${t.textSec} hover:underline`}
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
+                    <div>
+                      <span className={`block text-[9px] font-sans ${t.textSec}`}>Pendapatan</span>
+                      <strong>{formatIdr(analytics.salesSeries[selectedPointIdx].revenue)}</strong>
+                    </div>
+                    <div>
+                      <span className={`block text-[9px] font-sans ${t.textSec}`}>Transaksi</span>
+                      <strong>{analytics.salesSeries[selectedPointIdx].transactions}</strong>
+                    </div>
+                    <div>
+                      <span className={`block text-[9px] font-sans ${t.textSec}`}>Periode Lalu</span>
+                      <strong>{formatIdr(analytics.salesSeries[selectedPointIdx].prevRevenue)}</strong>
+                    </div>
+                  </div>
+                  {analytics.salesSeries[selectedPointIdx].orders.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-white/10">
+                      {analytics.salesSeries[selectedPointIdx].orders.map((ord) => (
+                        <div
+                          key={ord.orderNumber}
+                          className="flex items-center justify-between text-[11px]"
+                        >
+                          <span className={`font-mono ${t.primary}`}>{ord.orderNumber}</span>
+                          <span className="truncate px-2">{ord.customerName}</span>
+                          <span className="font-mono font-bold">{formatIdr(ord.totalAmount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -471,55 +673,163 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
       {/* ================================================================= */}
       {category === 'customers' && (
         <div className="space-y-3">
+          {/* Registered B2C Customer Directory & Personal Chart Picker */}
+          <div className={`glass-surface p-3 rounded-2xl border ${t.border} space-y-2`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className={`text-[10px] font-bold uppercase tracking-wider ${t.primary}`}>
+                  Daftar Pelanggan B2C Terdaftar ({b2cCustomerSummaries.length} Akun)
+                </p>
+                <p className={`text-[10px] ${t.textSec}`}>
+                  Klik nama pelanggan untuk melihat tren pembelian personalnya
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedB2cCustomerId(null)}
+                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap ${
+                  selectedB2cCustomerId === null
+                    ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                    : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                }`}
+              >
+                Semua Pelanggan
+              </button>
+              {b2cCustomerSummaries.map(({ customer, orderCount }) => {
+                const active = selectedB2cCustomerId === customer.id;
+                return (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    onClick={() => setSelectedB2cCustomerId(active ? null : customer.id)}
+                    className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border whitespace-nowrap ${
+                      active
+                        ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                        : `${t.border} ${t.surfaceVar} ${t.textSec}`
+                    }`}
+                  >
+                    {customer.fullName} · {customer.city} ({orderCount}x)
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedB2cPersonal && (
+            <div className={`glass-card p-3.5 rounded-2xl border border-[#FFDB00]/65 space-y-2.5`}>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-extrabold">
+                    Grafik Personal: {selectedB2cPersonal.customer.fullName}
+                  </h3>
+                  <p className={`text-[10px] ${t.textSec}`}>
+                    {selectedB2cPersonal.totalOrders} pesanan · Total Lunas{' '}
+                    {formatIdr(selectedB2cPersonal.totalPaidSpendIdr)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedB2cCustomerId(null)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${t.border} ${t.surfaceVar}`}
+                >
+                  Reset
+                </button>
+              </div>
+              <TremorLineChart
+                t={t}
+                data={selectedB2cPersonal.trendSeries.map((pt) => ({
+                  label: pt.label,
+                  value: pt.revenue,
+                  secondaryValue: pt.ordersCount,
+                }))}
+                selectedIndex={selectedPointIdx}
+                onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
+                primaryLabel="Belanja Lunas (IDR)"
+                secondaryLabel="Order"
+                primaryColor="#FFDB00"
+                secondaryColor="#38BDF8"
+                valueFormatter={formatIdr}
+              />
+            </div>
+          )}
+
           <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold">Pertumbuhan Pelanggan (Line Chart)</h3>
+              <h3 className="text-xs font-bold">
+                {isAdmin
+                  ? 'Pertumbuhan Pelanggan (Line Chart)'
+                  : 'Pertumbuhan Pelanggan B2C (Line Chart)'}
+              </h3>
               <span className="text-[11px] font-mono text-emerald-400">
-                +{analytics.newCustomersInPeriod} baru
+                +{isAdmin ? analytics.newCustomersInPeriod : analytics.newB2cInPeriodCount} baru
               </span>
             </div>
             <TremorLineChart
               t={t}
               data={analytics.customerSeries.map((c) => ({
                 label: c.label,
-                value: c.cumulativeCustomers,
-                secondaryValue: c.newCustomers,
+                value: isAdmin ? c.cumulativeCustomers : c.cumulativeB2c,
+                secondaryValue: isAdmin ? c.newCustomers : c.newB2c,
               }))}
               selectedIndex={selectedPointIdx}
               onSelectPoint={(idx) => setSelectedPointIdx((p) => (p === idx ? null : idx))}
               primaryLabel="Total Terdaftar"
-              secondaryLabel="Pelanggan Baru"
+              secondaryLabel={isAdmin ? 'Pelanggan Baru' : 'Pelanggan B2C Baru'}
               primaryColor={primaryChartColor}
               secondaryColor="#34D399"
             />
           </div>
 
           <div className={`glass-card p-3.5 rounded-2xl border ${t.border} space-y-2.5`}>
-            <h3 className="text-xs font-bold">Status Pelanggan Aktif vs Tidak Aktif</h3>
+            <h3 className="text-xs font-bold">
+              {isAdmin
+                ? 'Status Pelanggan Aktif vs Tidak Aktif'
+                : 'Status Pelanggan B2C Aktif vs Tidak Aktif'}
+            </h3>
             <TremorDonutChart
               t={t}
-              slices={[
-                {
-                  key: 'active',
-                  label: 'Pelanggan Aktif (B2C + B2B Resmi)',
-                  value: analytics.activeCustomersCount,
-                  color: '#34D399',
-                },
-                {
-                  key: 'inactive',
-                  label: 'Pelanggan Tidak Aktif / Blocked',
-                  value: analytics.inactiveCustomersCount,
-                  color: '#F87171',
-                },
-                {
-                  key: 'prospects',
-                  label: 'Prospek B2B Berjalan',
-                  value: analytics.b2bProspectsCount,
-                  color: '#FFDB00',
-                },
-              ].filter((s) => s.value > 0)}
-              centerLabel="Total"
-              centerValue={String(analytics.totalCustomersAll)}
+              slices={(isAdmin
+                ? [
+                    {
+                      key: 'active',
+                      label: 'Pelanggan Aktif (B2C + B2B Resmi)',
+                      value: analytics.activeCustomersCount,
+                      color: '#34D399',
+                    },
+                    {
+                      key: 'inactive',
+                      label: 'Pelanggan Tidak Aktif / Blocked',
+                      value: analytics.inactiveCustomersCount,
+                      color: '#F87171',
+                    },
+                    {
+                      key: 'prospects',
+                      label: 'Prospek B2B Berjalan',
+                      value: analytics.b2bProspectsCount,
+                      color: '#FFDB00',
+                    },
+                  ]
+                : [
+                    {
+                      key: 'active',
+                      label: 'Pelanggan B2C Aktif',
+                      value: analytics.activeB2cCustomersCount,
+                      color: '#34D399',
+                    },
+                    {
+                      key: 'inactive',
+                      label: 'Pelanggan B2C Tidak Aktif / Blocked',
+                      value: analytics.inactiveCustomersCount,
+                      color: '#F87171',
+                    },
+                  ]
+              ).filter((s) => s.value > 0)}
+              centerLabel={isAdmin ? 'Total' : 'B2C'}
+              centerValue={String(
+                isAdmin ? analytics.totalCustomersAll : analytics.totalB2cCustomers
+              )}
               selectedKey={selectedSliceKey}
               onSelectSlice={(k) => setSelectedSliceKey((p) => (p === k ? null : k))}
             />
@@ -532,12 +842,16 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
                   {analytics.customerSeries[selectedPointIdx].label}
                 </p>
                 <p className={`text-[11px] ${t.textSec}`}>
-                  B2C Baru: {analytics.customerSeries[selectedPointIdx].newB2c} · B2B Baru:{' '}
-                  {analytics.customerSeries[selectedPointIdx].newB2b}
+                  {isAdmin
+                    ? `B2C Baru: ${analytics.customerSeries[selectedPointIdx].newB2c} · B2B Baru: ${analytics.customerSeries[selectedPointIdx].newB2b}`
+                    : `Pelanggan B2C Baru: ${analytics.customerSeries[selectedPointIdx].newB2c}`}
                 </p>
               </div>
               <span className="font-mono font-bold">
-                Kumulatif: {analytics.customerSeries[selectedPointIdx].cumulativeCustomers}
+                Kumulatif:{' '}
+                {isAdmin
+                  ? analytics.customerSeries[selectedPointIdx].cumulativeCustomers
+                  : analytics.customerSeries[selectedPointIdx].cumulativeB2c}
               </span>
             </div>
           )}
@@ -821,7 +1135,7 @@ const InternalAnalyticsDashboard = React.memo(function InternalAnalyticsDashboar
               </div>
               <h3 className="text-sm font-bold">Akses Terbatas (Administrator Only)</h3>
               <p className={`text-xs max-w-md mx-auto ${t.textSec}`}>
-                Pemantauan performa tim internal, SLA waktu respons antar staf, dan laporan gabungan CRM B2B + B2C hanya dapat diakses oleh role <strong>Admin (@admin)</strong> sesuai kebijakan RBAC.
+                Grafik &amp; data B2C dapat diakses oleh tim internal, sedangkan data pembelian perusahaan B2B (jumlah pesanan perusahaan, nilai kontrak), performa antar staf, dan laporan gabungan hanya dapat diakses oleh <strong>Admin (@admin)</strong>.
               </p>
             </div>
           ) : (

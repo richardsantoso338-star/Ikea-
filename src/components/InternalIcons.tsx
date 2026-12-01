@@ -314,3 +314,63 @@ export function CrmDiscountIcon({ className = 'w-4 h-4', active, variant }: Inte
     </svg>
   );
 }
+
+/** 13. Jadwal Tim PIC — Calendar Grid with Dedicated Clock Crest */
+export function CrmScheduleIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={`${getToneClasses(variant, active)} ${className}`}
+      aria-hidden="true"
+    >
+      <rect
+        x="3.5"
+        y="5"
+        width="16"
+        height="15"
+        rx="2.6"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      />
+      <path d="M7.5 3V6.5M15.5 3V6.5M3.5 9.5H19.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M7 13.5H10.5M7 16.8H9.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <circle
+        cx="16.5"
+        cy="16.2"
+        r="4.3"
+        fill="#0D1B2E"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      />
+      <path d="M16.5 14.2V16.4L18 17.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** 14. Notif Khusus Pekerjaan — Alert Bell & Overdue Pulse */
+export function CrmWorkNotifIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={`${getToneClasses(variant, active)} ${className}`}
+      aria-hidden="true"
+    >
+      <path
+        d="M6.2 15.5C5.4 15.5 5 14.8 5.4 14.1L6.5 12V9.8C6.5 6.8 8.9 4.4 12 4.4C15.1 4.4 17.5 6.8 17.5 9.8V12L18.6 14.1C19 14.8 18.6 15.5 17.8 15.5H6.2Z"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path d="M9.8 18.2C10.3 19.3 11.1 19.8 12 19.8C12.9 19.8 13.7 19.3 14.2 18.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M12 8.2V11.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <circle cx="12" cy="13.4" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+

@@ -1,5 +1,6 @@
 import {
   AdminEmployeePerformanceResponse,
+  AdminPurchaseInsightsResponse,
   AdminSalesAnalyticsResponse,
   AnonymousFeedbackCategory,
   AnonymousFeedbackItem,
@@ -11,6 +12,8 @@ import {
   SalesPeriodFilter,
   StoreOrder,
   StoreProduct,
+  WorkOverdueNotification,
+  WorkScheduleItem,
 } from '../types/crm';
 
 // Session Bearer token lives ONLY in JS memory — never persisted to localStorage/sessionStorage
@@ -137,14 +140,20 @@ export const apiClient = {
     notes: string;
     paymentMethod: string;
     items: { productId: number; qty: number }[];
-  }): Promise<{ order: StoreOrder; products: StoreProduct[] }> {
+  }): Promise<{
+    order: StoreOrder;
+    products: StoreProduct[];
+    customer?: IkeaCrmDatabase['b2cCustomers'][number] | null;
+  }> {
     return apiRequest('/api/store/orders', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  verifyStoreOrderPayment(orderNumber: string): Promise<{ order: StoreOrder }> {
+  verifyStoreOrderPayment(
+    orderNumber: string
+  ): Promise<{ order: StoreOrder; customer?: IkeaCrmDatabase['b2cCustomers'][number] | null }> {
     return apiRequest(`/api/store/orders/${encodeURIComponent(orderNumber)}/verify-payment`, {
       method: 'POST',
     });
@@ -246,6 +255,17 @@ export const apiClient = {
     return apiRequest(`/api/admin/sales?${qs.toString()}`, {}, true);
   },
 
+  getAdminPurchaseInsights(params: {
+    period: SalesPeriodFilter;
+    start?: string;
+    end?: string;
+  }): Promise<AdminPurchaseInsightsResponse> {
+    const qs = new URLSearchParams({ period: params.period });
+    if (params.start) qs.set('start', params.start);
+    if (params.end) qs.set('end', params.end);
+    return apiRequest(`/api/admin/purchase-insights?${qs.toString()}`, {}, true);
+  },
+
   getAdminEmployees(): Promise<{ employees: InternalEmployeeAccount[] }> {
     return apiRequest('/api/admin/employees', {}, true);
   },
@@ -332,6 +352,35 @@ export const apiClient = {
       { method: 'PATCH', body: JSON.stringify(payload) },
       true
     );
+  },
+
+  getAdminWorkNotifications(): Promise<{
+    notifications: WorkOverdueNotification[];
+    overdueCount: number;
+    unreadCount: number;
+    summaryByPic: Array<{
+      picUsername: string;
+      picFullName: string;
+      overdueCount: number;
+      unreadCount: number;
+    }>;
+  }> {
+    return apiRequest('/api/admin/work-notifications', {}, true);
+  },
+
+  markWorkNotificationRead(id: number): Promise<{ notification: WorkOverdueNotification }> {
+    return apiRequest(`/api/admin/work-notifications/${id}/read`, { method: 'POST' }, true);
+  },
+
+  markAllWorkNotificationsRead(): Promise<{ ok: boolean }> {
+    return apiRequest('/api/admin/work-notifications/read-all', { method: 'POST' }, true);
+  },
+
+  resolveWorkScheduleFromAdmin(scheduleId: number): Promise<{
+    schedule: WorkScheduleItem;
+    notifications: WorkOverdueNotification[];
+  }> {
+    return apiRequest(`/api/admin/work-schedules/${scheduleId}/resolve`, { method: 'POST' }, true);
   },
 
   // GitHub Repo Sync & Updated Bundle Export

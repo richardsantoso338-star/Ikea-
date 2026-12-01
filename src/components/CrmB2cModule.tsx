@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   BarChart3,
   Search,
+  ShoppingBag,
   Sparkles,
   Star,
   UserPlus,
@@ -388,9 +390,17 @@ export default function CrmB2cModule({
                 <LoyaltyBadgePill tier={metrics.loyaltyTier} />
               </div>
 
-              <div className="flex items-center justify-between text-[11px]">
-                <span>
-                  Order Lunas: <strong>{metrics.paidOrderCount}</strong> •{' '}
+              <div className="flex items-center justify-between text-[11px] flex-wrap gap-1.5">
+                <span className="flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    Lunas: <strong>{metrics.paidOrderCount}</strong>
+                  </span>
+                  {metrics.pendingOrderCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[9px] font-bold">
+                      {metrics.pendingOrderCount} Pending
+                    </span>
+                  )}
+                  <span>•</span>
                   <strong className={`font-mono ${t.primary}`}>
                     {formatIdr(metrics.totalSpendIdr)}
                   </strong>
@@ -499,15 +509,32 @@ function AddB2cCustomerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-      <div className={`w-full max-w-md rounded-2xl border ${t.border} ${t.surface} overflow-hidden shadow-2xl`}>
-        <div className={`px-4 py-3 border-b ${t.border} flex items-center justify-between`}>
-          <h3 className="text-sm font-bold">Tambah Pelanggan B2C</h3>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-white/10">
+    <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+      <div className={`w-full max-w-md max-h-[86dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}>
+        <div className={`px-4 py-3 border-b ${t.border} flex items-center justify-between gap-2 shrink-0`}>
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+              title="Kembali"
+              aria-label="Kembali"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <h3 className="text-sm font-bold truncate">Tambah Pelanggan B2C</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+            title="Kembali / Tutup"
+            aria-label="Kembali / Tutup"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-4 space-y-2.5 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-2.5 text-xs">
           {error && (
             <div className="p-2 rounded-xl bg-red-500/15 border border-red-500/40 text-red-400">
               {error}
@@ -563,11 +590,20 @@ function AddB2cCustomerModal({
             </div>
           </div>
         </div>
-        <div className={`p-3 border-t ${t.border} flex gap-2`}>
-          <button onClick={onClose} className={`flex-1 py-2 rounded-xl border ${t.border} text-xs font-semibold`}>
-            Batal
+        <div className={`p-3 border-t ${t.border} flex gap-2 shrink-0`}>
+          <button
+            type="button"
+            onClick={onClose}
+            className={`flex-1 py-2.5 rounded-xl border ${t.border} text-xs font-semibold flex items-center justify-center gap-1`}
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Kembali
           </button>
-          <button onClick={handleSave} className="flex-1 py-2 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold">
+          <button
+            type="button"
+            onClick={handleSave}
+            className="flex-1 py-2.5 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold"
+          >
             Simpan Pelanggan
           </button>
         </div>
@@ -621,21 +657,38 @@ function B2cProfileBadgeDialog({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
       <div
-        className={`w-full max-w-md max-h-[88vh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
+        className={`w-full max-w-md max-h-[86dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
       >
-        <div className={`px-4 py-3 border-b ${t.border} flex items-center justify-between`}>
-          <div>
-            <p className={`text-[10px] font-mono ${t.primary}`}>{customer.customerCode}</p>
-            <h3 className="text-sm font-bold">{customer.fullName}</h3>
+        <div className={`px-4 py-3 border-b ${t.border} flex items-center justify-between gap-2 shrink-0`}>
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+              title="Kembali"
+              aria-label="Kembali"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <p className={`text-[10px] font-mono ${t.primary}`}>{customer.customerCode}</p>
+              <h3 className="text-sm font-bold truncate">{customer.fullName}</h3>
+            </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-white/10">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+            title="Kembali / Tutup"
+            aria-label="Kembali / Tutup"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3 text-xs">
           {/* Loyalty Progress & Badge Award Box */}
           <div className={`p-3.5 rounded-2xl border border-[#0058A3]/50 ${t.surfaceVar} space-y-2.5`}>
             <div className="flex items-center justify-between">
@@ -697,13 +750,88 @@ function B2cProfileBadgeDialog({
           {/* Purchase Summary */}
           <div className="grid grid-cols-2 gap-2">
             <div className={`p-2.5 rounded-xl ${t.surfaceVar}`}>
-              <p className={`text-[10px] ${t.textSec}`}>Total Belanja</p>
+              <p className={`text-[10px] ${t.textSec}`}>Total Belanja (Lunas)</p>
               <p className={`font-mono font-bold ${t.primary}`}>{formatIdr(metrics.totalSpendIdr)}</p>
             </div>
             <div className={`p-2.5 rounded-xl ${t.surfaceVar}`}>
               <p className={`text-[10px] ${t.textSec}`}>Rata-rata (AOV)</p>
               <p className="font-mono font-bold">{formatIdr(metrics.aovIdr)}</p>
             </div>
+            <div className={`p-2.5 rounded-xl ${t.surfaceVar}`}>
+              <p className={`text-[10px] ${t.textSec}`}>Pesanan Lunas / Pending</p>
+              <p className="font-mono font-bold">
+                {metrics.paidOrderCount} Lunas{' '}
+                {metrics.pendingOrderCount > 0 && (
+                  <span className="text-amber-400">· {metrics.pendingOrderCount} Pending</span>
+                )}
+              </p>
+            </div>
+            <div className={`p-2.5 rounded-xl ${t.surfaceVar}`}>
+              <p className={`text-[10px] ${t.textSec}`}>Nilai Pending</p>
+              <p className="font-mono font-bold text-amber-400">
+                {formatIdr(metrics.pendingSpendIdr)}
+              </p>
+            </div>
+          </div>
+
+          {/* Explicit Customer Purchase History (Includes Direct Buy & Cart Orders) */}
+          <div className={`p-3 rounded-2xl border ${t.border} ${t.surfaceVar} space-y-2`}>
+            <div className="flex items-center justify-between gap-2">
+              <p className={`text-[11px] font-bold flex items-center gap-1.5 ${t.primary}`}>
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Data Pembelian di Profil ({metrics.customerOrders.length})
+              </p>
+              <span className={`text-[9px] ${t.textSec}`}>Lunas & Pending</span>
+            </div>
+            {metrics.customerOrders.length === 0 ? (
+              <p className={`text-[10px] ${t.textSec}`}>
+                Belum ada riwayat pembelian tercatat untuk pelanggan ini.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                {metrics.customerOrders.map((ord) => (
+                  <div
+                    key={ord.orderNumber}
+                    className={`p-2.5 rounded-xl border ${t.border} ${t.inputBg} space-y-1.5 text-[10px]`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`font-mono font-bold ${t.primary}`}>{ord.orderNumber}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
+                          ord.paymentStatus === 'Lunas'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : ord.paymentStatus === 'Dibatalkan'
+                            ? 'bg-red-500/20 text-red-400'
+                            : 'bg-amber-500/20 text-amber-400'
+                        }`}
+                      >
+                        {ord.paymentStatus}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {ord.items.map((item, idx) => (
+                        <div key={`${ord.orderNumber}-${idx}`} className="flex justify-between gap-2">
+                          <span className="truncate">
+                            {item.qty}x {item.name}
+                          </span>
+                          <span className="font-mono shrink-0">
+                            {formatIdr(item.qty * item.unitPrice)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className={`flex items-center justify-between pt-1 border-t border-white/10 ${t.textSec}`}>
+                      <span>
+                        {ord.createdAt} • {ord.paymentMethod} • {ord.orderStatus}
+                      </span>
+                      <span className={`font-mono font-bold ${t.text}`}>
+                        {formatIdr(ord.totalAmount)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* IKEA Product Recommendations Based on History, Category & Preferences */}
@@ -912,6 +1040,16 @@ function B2cProfileBadgeDialog({
               </div>
             ))}
           </div>
+        </div>
+        <div className={`p-3 border-t ${t.border} shrink-0`}>
+          <button
+            type="button"
+            onClick={onClose}
+            className={`w-full py-2 rounded-xl border ${t.border} text-xs font-semibold flex items-center justify-center gap-1.5`}
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Kembali ke Daftar Pelanggan
+          </button>
         </div>
       </div>
     </div>

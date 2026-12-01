@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { NextFunction, Request, Response } from 'express';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
 import { createApiApp } from './server/app.ts';
 import { getServerDb } from './server/db.ts';
