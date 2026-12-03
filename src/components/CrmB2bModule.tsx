@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -29,11 +29,22 @@ import {
   B2bCompanyOrder,
   B2bPic,
   B2bProspectStatus,
+  CUSTOMER_SOURCES,
+  CustomerSource,
+  MagnumCrmDatabase,
   StoreProduct,
   ThemeTokens,
+  UtmParams,
   WorkScheduleItem,
 } from '../types/crm';
-import { formatIdr, formatLateDurationLabel, getEffectivePrice } from '../data/seedData';
+import {
+  formatIdr,
+  formatLateDurationLabel,
+  getEffectivePrice,
+  inferCustomerSourceFromLeadSource,
+  inferProvinceFromCity,
+} from '../data/seedData';
+import { apiClient } from '../utils/apiClient';
 import { CrmScheduleIcon } from './InternalIcons';
 
 interface CompanyDiscountPayload {
@@ -78,9 +89,9 @@ interface CrmB2bModuleProps {
   workSchedules: WorkScheduleItem[];
   products: StoreProduct[];
   b2bDraft: B2bCompanyDraft | null;
-  b2cCustomersCount: number;
-  b2cPaidSalesIdr: number;
   activeSubTab: 'dashboard' | 'prospects' | 'customers' | 'followups';
+  capturedUtm?: UtmParams | null;
+  onDbUpdated?: (nextDb: MagnumCrmDatabase) => void;
   onSaveDraft: (draft: B2bCompanyDraft | null) => void;
   onAddCompany: (
     company: Omit<B2bCompany, 'id' | 'createdAt' | 'activities'>,
@@ -184,9 +195,9 @@ export default function CrmB2bModule({
   workSchedules,
   products,
   b2bDraft,
-  b2cCustomersCount,
-  b2cPaidSalesIdr,
   activeSubTab,
+  capturedUtm,
+  onDbUpdated,
   onSaveDraft,
   onAddCompany,
   onUpdateCompany,
@@ -203,7 +214,9 @@ export default function CrmB2bModule({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [industryFilter, setIndustryFilter] = useState<string | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<string>('ALL');
   const [showArchived, setShowArchived] = useState(false);
+  const [listPage, setListPage] = useState(1);
 
   const [showAddEditModal, setShowAddEditModal] = useState(false);
   const [editingCompany, setEditingCompany] = useState<B2bCompany | null>(null);
@@ -240,16 +253,30 @@ export default function CrmB2bModule({
     [companies]
   );
 
-  const activeProspects = companies.filter((c) => !c.isCustomer && !c.isArchived);
-  const activeCustomers = companies.filter((c) => c.isCustomer && !c.isArchived);
-  const pipelineValue = activeProspects.reduce((s, c) => s + c.estimatedValueIdr, 0);
-  const pendingFollowUps = companies
-    .filter((c) => !c.isArchived)
-    .flatMap((c) =>
-      c.activities.filter(
-        (a) => !a.isFollowUpDone && (a.activityType === 'Follow-up' || a.nextFollowUpDate)
-      )
-    );
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const deferredCaptureQuery = useDeferredValue(captureCompanyQuery);
+
+  const activeProspects = useMemo(
+    () => nonArchivedCompanies.filter((c) => !c.isCustomer),
+    [nonArchivedCompanies]
+  );
+  const activeCustomers = useMemo(
+    () => nonArchivedCompanies.filter((c) => c.isCustomer),
+    [nonArchivedCompanies]
+  );
+  const pipelineValue = useMemo(
+    () => activeProspects.reduce((s, c) => s + c.estimatedValueIdr, 0),
+    [activeProspects]
+  );
+  const pendingFollowUps = useMemo(
+    () =>
+      nonArchivedCompanies.flatMap((c) =>
+        c.activities.filter(
+          (a) => !a.isFollowUpDone && (a.activityType === 'Follow-up' || a.nextFollowUpDate)
+        )
+      ),
+    [nonArchivedCompanies]
+  );
 
   const openSchedules = useMemo(
     () => workSchedules.filter((w) => w.status !== 'Selesai'),
@@ -261,7 +288,7 @@ export default function CrmB2bModule({
   }, [workSchedules]);
 
   const captureSuggestions = useMemo(() => {
-    const q = captureCompanyQuery.trim().toLowerCase();
+    const q = deferredCaptureQuery.trim().toLowerCase();
     if (!q) return nonArchivedCompanies.slice(0, 8);
     return nonArchivedCompanies
       .filter(
@@ -272,7 +299,7 @@ export default function CrmB2bModule({
           c.industry.toLowerCase().includes(q)
       )
       .slice(0, 8);
-  }, [nonArchivedCompanies, captureCompanyQuery]);
+  }, [nonArchivedCompanies, deferredCaptureQuery]);
 
   const resolvedCaptureCompany = useMemo(() => {
     if (captureCompanyId !== null) {
@@ -381,43 +408,87 @@ export default function CrmB2bModule({
     [baseList]
   );
 
+  const sourceSummaryRows = useMemo(() => {
+    const map = new Map<CustomerSource, { count: number; customers: number; valueIdr: number }>();
+    for (const src of CUSTOMER_SOURCES) {
+      map.set(src, { count: 0, customers: 0, valueIdr: 0 });
+    }
+    for (const c of nonArchivedCompanies) {
+      const src = (c.customerSource ||
+        inferCustomerSourceFromLeadSource(c.leadSource)) as CustomerSource;
+      const entry = map.get(src) || { count: 0, customers: 0, valueIdr: 0 };
+      entry.count += 1;
+      if (c.isCustomer) entry.customers += 1;
+      entry.valueIdr += getCompanyNetValue(c);
+      map.set(src, entry);
+    }
+    return CUSTOMER_SOURCES.map((source) => ({
+      source,
+      ...(map.get(source) || { count: 0, customers: 0, valueIdr: 0 }),
+    })).filter((r) => r.count > 0 || r.source === 'Belum Diketahui');
+  }, [nonArchivedCompanies]);
+
   const filteredList = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return baseList.filter((c) => {
+      const resolvedSrc =
+        c.customerSource || inferCustomerSourceFromLeadSource(c.leadSource);
       const matchQ =
         !q ||
         c.ptName.toLowerCase().includes(q) ||
         c.brandName.toLowerCase().includes(q) ||
         c.city.toLowerCase().includes(q) ||
+        (c.province || inferProvinceFromCity(c.city)).toLowerCase().includes(q) ||
+        resolvedSrc.toLowerCase().includes(q) ||
         c.pics.some((p) => p.fullName.toLowerCase().includes(q));
       const matchStatus = isCustomersView || !statusFilter || c.prospectStatus === statusFilter;
       const matchInd = !industryFilter || c.industry === industryFilter;
-      return matchQ && matchStatus && matchInd;
+      const matchSource = sourceFilter === 'ALL' || resolvedSrc === sourceFilter;
+      return matchQ && matchStatus && matchInd && matchSource;
     });
-  }, [baseList, searchQuery, statusFilter, industryFilter, isCustomersView]);
+  }, [
+    baseList,
+    deferredSearchQuery,
+    statusFilter,
+    industryFilter,
+    sourceFilter,
+    isCustomersView,
+  ]);
+
+  const PAGE_SIZE = 10;
+  const totalPages = Math.max(1, Math.ceil(filteredList.length / PAGE_SIZE));
+  const safePage = Math.min(listPage, totalPages);
+  const pagedList = useMemo(
+    () => filteredList.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredList, safePage]
+  );
+
+  useEffect(() => {
+    setListPage(1);
+  }, [deferredSearchQuery, statusFilter, industryFilter, sourceFilter, isCustomersView, showArchived]);
 
   return (
     <div className="space-y-3">
       {/* Saved Draft Banner */}
       {b2bDraft && (
-        <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 space-y-2">
-          <p className="text-xs font-bold text-amber-300">
-            Draft &apos;Tambah Klien B2B&apos; tersimpan otomatis
+        <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-600/35 space-y-2">
+          <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+            Draft &apos;Tambah Klien&apos; tersimpan otomatis
           </p>
-          <p className="text-[11px] text-amber-200/80">
+          <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80">
             Perusahaan: {b2bDraft.ptName || b2bDraft.pics?.[0]?.fullName || 'Belum bernama'}{' '}
             {b2bDraft.city ? `• ${b2bDraft.city}` : ''}
           </p>
           <div className="flex gap-2">
             <button
               onClick={openCreateDialog}
-              className="px-3 py-1 rounded-lg bg-[#FFDB00] text-[#111111] text-[11px] font-bold"
+              className="px-3 py-1 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] text-[11px] font-bold"
             >
               Lanjutkan Draft
             </button>
             <button
               onClick={() => onSaveDraft(null)}
-              className="px-3 py-1 rounded-lg border border-amber-500/40 text-amber-200 text-[11px] font-semibold"
+              className="px-3 py-1 rounded-lg border border-amber-600/40 text-amber-800 dark:text-amber-200 text-[11px] font-semibold"
             >
               Hapus Draft
             </button>
@@ -431,76 +502,113 @@ export default function CrmB2bModule({
           {isAdmin && (
             <div className={`p-3.5 rounded-2xl border ${t.border} ${t.surface} space-y-1`}>
               <p className={`text-xs font-bold ${t.primary}`}>
-                Ringkasan Gabungan Admin (B2B + B2C)
+                Ringkasan Portofolio Ruangrupa Properti
               </p>
               <p className={`text-[11px] ${t.textSec}`}>
-                Pelanggan B2C: {b2cCustomersCount} (Omzet {formatIdr(b2cPaidSalesIdr)}) • Customer Resmi B2B:{' '}
-                {activeCustomers.length} • Pipeline Prospek: {formatIdr(pipelineValue)}
+                Klien Korporat Resmi: {activeCustomers.length} PT • Prospek Aktif:{' '}
+                {activeProspects.length} PT • Pipeline Estimasi: {formatIdr(pipelineValue)}
               </p>
             </div>
           )}
 
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold">B2B Business Dashboard</h3>
+            <h3 className="text-sm font-bold">Dashboard Pipeline Konsultansi</h3>
             <button
               onClick={openCreateDialog}
-              className="px-3 py-1.5 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold flex items-center gap-1 shadow-md"
+              className="px-3.5 py-1.5 rounded-xl bg-[#9A6B3F] hover:bg-[#825730] text-[#FAF8F4] text-xs font-extrabold flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Tambah Klien
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div className={`p-3 rounded-xl border ${t.border} ${t.surface}`}>
-              <p className={`text-[10px] ${t.textSec}`}>Total Prospects</p>
-              <p className="text-base font-bold mt-0.5">{activeProspects.length}</p>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className={`p-3.5 rounded-xl border ${t.border} ${t.surface}`}>
+              <p className={`text-[10px] ${t.textSec}`}>Total Prospek PT</p>
+              <p className="text-base font-bold font-mono tabular-nums mt-0.5">
+                {activeProspects.length}
+              </p>
             </div>
-            <div className={`p-3 rounded-xl border ${t.border} ${t.surface}`}>
-              <p className={`text-[10px] ${t.textSec}`}>B2B Customers</p>
-              <p className="text-base font-bold mt-0.5 text-emerald-400">{activeCustomers.length}</p>
+            <div className={`p-3.5 rounded-xl border ${t.border} ${t.surface}`}>
+              <p className={`text-[10px] ${t.textSec}`}>Klien Resmi</p>
+              <p className="text-base font-bold font-mono tabular-nums mt-0.5 text-emerald-700 dark:text-emerald-400">
+                {activeCustomers.length}
+              </p>
             </div>
-            <div className={`p-3 rounded-xl border ${t.border} ${t.surface}`}>
+            <div className={`p-3.5 rounded-xl border ${t.border} ${t.surface}`}>
               <p className={`text-[10px] ${t.textSec}`}>Pipeline Estimasi</p>
-              <p className={`text-sm font-mono font-bold mt-0.5 ${t.primary}`}>
+              <p className={`text-sm font-mono tabular-nums font-bold mt-0.5 ${t.primary}`}>
                 {formatIdr(pipelineValue)}
               </p>
               {totalB2bDiscountSavings > 0 && (
-                <p className="text-[9px] text-emerald-400 mt-0.5">
-                  Hemat Diskon: {formatIdr(totalB2bDiscountSavings)}
+                <p className="text-[9.5px] text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  Hemat Retainer: {formatIdr(totalB2bDiscountSavings)}
                 </p>
               )}
             </div>
-            <div className={`p-3 rounded-xl border ${t.border} ${t.surface}`}>
-              <p className={`text-[10px] ${t.textSec}`}>Jadwal Tim PIC Aktif</p>
-              <p className="text-base font-bold mt-0.5">{openSchedules.length}</p>
+            <div className={`p-3.5 rounded-xl border ${t.border} ${t.surface}`}>
+              <p className={`text-[10px] ${t.textSec}`}>Jadwal Tim Aktif</p>
+              <p className="text-base font-bold font-mono tabular-nums mt-0.5">
+                {openSchedules.length}
+              </p>
               {overdueSchedules.length > 0 && (
-                <p className="text-[9px] font-bold text-red-400 mt-0.5">
+                <p className="text-[9.5px] font-bold text-red-700 dark:text-red-400 mt-0.5">
                   {overdueSchedules.length} telat (terkirim ke Admin)
                 </p>
               )}
             </div>
           </div>
 
-          <div className={`p-3 rounded-2xl border ${t.border} ${t.surface} space-y-2`}>
-            <p className="text-xs font-bold">Distribusi Status Prospek</p>
-            <div className="flex flex-wrap gap-1.5">
-              {B2B_PROSPECT_STATUSES.map((st) => {
-                const count = activeProspects.filter((c) => c.prospectStatus === st).length;
-                return (
-                  <span
-                    key={st}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${t.surfaceVar} ${t.textSec}`}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className={`p-3.5 rounded-2xl border ${t.border} ${t.surface} space-y-2`}>
+              <p className="text-xs font-bold">Distribusi Status Prospek</p>
+              <div className="flex flex-wrap gap-1.5">
+                {B2B_PROSPECT_STATUSES.map((st) => {
+                  const count = activeProspects.filter((c) => c.prospectStatus === st).length;
+                  return (
+                    <span
+                      key={st}
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${t.surfaceVar} ${t.textSec}`}
+                    >
+                      {st}: {count}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={`p-3.5 rounded-2xl border ${t.border} ${t.surface} space-y-2`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold">Ringkasan Customer Berdasarkan Sumber</p>
+                <span className={`text-[10px] font-mono tabular-nums ${t.textSec}`}>
+                  {nonArchivedCompanies.length} entitas
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {sourceSummaryRows.map((row) => (
+                  <div
+                    key={row.source}
+                    className={`p-2 rounded-xl border ${t.border} ${t.surfaceVar} flex flex-col justify-between`}
                   >
-                    {st}: {count}
-                  </span>
-                );
-              })}
+                    <span className="text-[10px] font-bold truncate" title={row.source}>
+                      {row.source}
+                    </span>
+                    <div className="flex items-baseline justify-between gap-1 mt-1">
+                      <span className="text-xs font-extrabold font-mono tabular-nums">
+                        {row.count}
+                      </span>
+                      <span className={`text-[9px] font-mono ${t.textSec}`}>
+                        {row.customers} resmi
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-bold">Perusahaan B2B Terbaru</p>
+            <p className="text-xs font-bold">Perusahaan Terbaru</p>
             {companies
               .filter((c) => !c.isArchived)
               .slice(0, 5)
@@ -511,21 +619,21 @@ export default function CrmB2bModule({
                   <button
                     key={comp.id}
                     onClick={() => openProfileModal(comp.id)}
-                    className={`w-full text-left p-3 rounded-2xl border ${t.border} ${t.surface} flex items-center justify-between gap-2 hover:border-[#0058A3]/60 transition-all`}
+                    className={`w-full text-left p-3 rounded-2xl border ${t.border} ${t.surface} flex items-center justify-between gap-2 hover:border-[#9A6B3F]/60 transition-all`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <p className="text-xs font-bold truncate">{comp.ptName}</p>
                         {discounted && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[9px] font-extrabold">
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[9px] font-extrabold">
                             {comp.discountPercent ? `-${comp.discountPercent}%` : 'Diskon'}
                           </span>
                         )}
                       </div>
                       <p className={`text-[10px] truncate ${t.textSec}`}>
-                        {comp.industry} • {comp.city} • PIC: {comp.pics[0]?.fullName || '-'}
+                        {comp.industry} • {comp.city} • Kontak: {comp.pics[0]?.fullName || '-'}
                       </p>
-                      <p className={`text-[10px] font-mono font-bold mt-0.5 ${t.primary}`}>
+                      <p className={`text-[10px] font-mono tabular-nums font-bold mt-0.5 ${t.primary}`}>
                         {discounted ? (
                           <>
                             <span className="line-through opacity-50 mr-1.5 font-normal">
@@ -539,13 +647,13 @@ export default function CrmB2bModule({
                       </p>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${
+                      className={`px-2.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0 ${
                         comp.isCustomer
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-amber-500/20 text-amber-400'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       }`}
                     >
-                      {comp.isCustomer ? 'Customer' : comp.prospectStatus}
+                      {comp.isCustomer ? 'Klien Resmi' : comp.prospectStatus}
                     </span>
                   </button>
                 );
@@ -560,13 +668,13 @@ export default function CrmB2bModule({
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold">
               {isCustomersView
-                ? `B2B Customers (${filteredList.length})`
-                : `B2B Prospects (${filteredList.length})`}
+                ? `Klien Resmi (${filteredList.length})`
+                : `Prospek Perusahaan (${filteredList.length})`}
             </h3>
             {!isCustomersView && (
               <button
                 onClick={openCreateDialog}
-                className="px-3 py-1.5 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold flex items-center gap-1 shadow-md"
+                className="px-3.5 py-1.5 rounded-xl bg-[#9A6B3F] hover:bg-[#825730] text-[#FAF8F4] text-xs font-extrabold flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Company
@@ -574,27 +682,39 @@ export default function CrmB2bModule({
             )}
           </div>
 
-          <div className="relative">
-            <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSec}`} />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama PT, brand, kota, atau nama PIC..."
-              className={`w-full pl-8 pr-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#0058A3]`}
-            />
-          </div>
-
-          <div className="flex items-center justify-between text-[11px]">
-            <span className={t.textSec}>Tampilkan Arsip</span>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div className="relative sm:col-span-6">
+              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSec}`} />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama PT, brand, kota, sumber, atau nama kontak..."
+                className={`w-full pl-8 pr-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#9A6B3F]`}
+              />
+            </div>
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              aria-label="Filter Sumber Customer"
+              className={`sm:col-span-4 px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#9A6B3F]`}
+            >
+              <option value="ALL">Semua Sumber Customer</option>
+              {CUSTOMER_SOURCES.map((src) => (
+                <option key={src} value={src}>
+                  Sumber: {src}
+                </option>
+              ))}
+            </select>
             <button
+              type="button"
               onClick={() => setShowArchived((v) => !v)}
-              className={`px-2.5 py-0.5 rounded-full font-semibold border ${
+              className={`sm:col-span-2 px-3 py-2 rounded-xl text-[11px] font-semibold border whitespace-nowrap ${
                 showArchived
-                  ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                  ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                   : `${t.border} ${t.surface}`
               }`}
             >
-              {showArchived ? 'Aktif' : 'Nonaktif'}
+              Arsip: {showArchived ? 'Ya' : 'Tidak'}
             </button>
           </div>
 
@@ -604,7 +724,7 @@ export default function CrmB2bModule({
                 onClick={() => setStatusFilter(null)}
                 className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${
                   !statusFilter
-                    ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                    ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                     : `${t.border} ${t.surface}`
                 }`}
               >
@@ -616,7 +736,7 @@ export default function CrmB2bModule({
                   onClick={() => setStatusFilter(statusFilter === st ? null : st)}
                   className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${
                     statusFilter === st
-                      ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                      ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                       : `${t.border} ${t.surface}`
                   }`}
                 >
@@ -632,7 +752,7 @@ export default function CrmB2bModule({
                 onClick={() => setIndustryFilter(null)}
                 className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${
                   !industryFilter
-                    ? 'bg-[#0058A3]/25 text-[#0058A3] dark:text-[#FFDB00] border-[#0058A3]'
+                    ? 'bg-[#9A6B3F]/15 text-[#7A512B] dark:text-[#D6AE80] border-[#9A6B3F]'
                     : `${t.border} ${t.surface}`
                 }`}
               >
@@ -644,7 +764,7 @@ export default function CrmB2bModule({
                   onClick={() => setIndustryFilter(industryFilter === ind ? null : ind)}
                   className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${
                     industryFilter === ind
-                      ? 'bg-[#0058A3]/25 text-[#0058A3] dark:text-[#FFDB00] border-[#0058A3]'
+                      ? 'bg-[#9A6B3F]/15 text-[#7A512B] dark:text-[#D6AE80] border-[#9A6B3F]'
                       : `${t.border} ${t.surface}`
                   }`}
                 >
@@ -657,25 +777,29 @@ export default function CrmB2bModule({
           {filteredList.length === 0 ? (
             <div className={`p-4 rounded-2xl border ${t.border} ${t.surface} text-xs ${t.textSec}`}>
               {isCustomersView
-                ? 'Belum ada B2B Customer resmi. Konversikan prospek dari tab Prospects melalui tombol "Jadikan Customer".'
-                : 'Belum ada perusahaan B2B Prospects yang sesuai filter. Tekan "Add Company" untuk menambahkan calon klien.'}
+                ? 'Belum ada Klien resmi. Konversikan prospek dari menu Prospek PT melalui tombol "Jadikan Klien Resmi".'
+                : 'Belum ada perusahaan prospek yang sesuai filter. Tekan "Add Company" untuk menambahkan calon klien.'}
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {filteredList.map((comp) => {
-                const discounted = hasCompanyDiscount(comp);
-                const netVal = getCompanyNetValue(comp);
+            <>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+                {pagedList.map((comp) => {
+                  const discounted = hasCompanyDiscount(comp);
+                  const netVal = getCompanyNetValue(comp);
+                  const resolvedSource =
+                    comp.customerSource || inferCustomerSourceFromLeadSource(comp.leadSource);
+                  const resolvedProvince = comp.province || inferProvinceFromCity(comp.city);
                 return (
                   <div
                     key={comp.id}
-                    className={`p-3 rounded-2xl border ${t.border} ${t.surface} space-y-2`}
+                    className={`p-3.5 rounded-2xl border ${t.border} ${t.surface} space-y-2`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <p className="text-xs font-bold">{comp.ptName}</p>
                           {discounted && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[9px] font-extrabold">
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[9px] font-extrabold">
                               {comp.discountCode ? `${comp.discountCode} • ` : ''}
                               {comp.discountPercent ? `-${comp.discountPercent}%` : ''}
                               {comp.discountFixedIdr ? ` -${formatIdr(comp.discountFixedIdr)}` : ''}
@@ -691,42 +815,46 @@ export default function CrmB2bModule({
                       <span
                         className={`px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${
                           comp.isCustomer
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-amber-500/20 text-amber-400'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                         }`}
                       >
-                        {comp.isCustomer ? 'Customer Resmi' : comp.prospectStatus}
+                        {comp.isCustomer ? 'Klien Resmi' : comp.prospectStatus}
                       </span>
                     </div>
 
                     {comp.isCustomer && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 text-[9px] font-semibold">
+                        <span className="px-2 py-0.5 rounded-full bg-[#EFEAE0] dark:bg-[#2E2922] text-[#7A512B] dark:text-[#D6AE80] text-[9px] font-semibold">
                           Disetujui: {comp.approvedAt || comp.convertedAt || '-'}
                         </span>
                         {isAdmin && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FFDB00]/20 text-[#FFDB00] text-[9px] font-bold">
-                            Sudah Pesan: {(comp.orders || []).length}x
+                          <span className="px-2 py-0.5 rounded-full bg-[#9A6B3F]/15 text-[#7A512B] dark:text-[#D6AE80] text-[9px] font-bold">
+                            Kontrak: {(comp.orders || []).length}x
                           </span>
                         )}
                       </div>
                     )}
 
                     <p className={`text-[10px] ${t.textSec}`}>
-                      {comp.industry} • {comp.city}, {comp.country}
+                      {comp.industry} · {comp.city}, {resolvedProvince}
+                    </p>
+                    <p className={`text-[10px] font-semibold ${t.primary}`}>
+                      Sumber: {resolvedSource}
+                      {comp.campaignName ? ` · Kampanye: ${comp.campaignName}` : ''}
                     </p>
                     <p className="text-[11px]">
-                      PIC ({comp.pics.length}): {comp.pics[0]?.fullName || '-'} (
+                      Kontak ({comp.pics.length}): {comp.pics[0]?.fullName || '-'} (
                       {comp.pics[0]?.whatsappPhone || '-'})
                     </p>
-                    <div className="flex items-center justify-between pt-1">
+                    <div className="flex items-center justify-between pt-1 gap-2">
                       <div>
                         {discounted ? (
                           <div className="flex flex-col">
                             <span className={`text-[10px] font-mono line-through ${t.textSec}`}>
                               {formatIdr(comp.estimatedValueIdr)}
                             </span>
-                            <span className="text-xs font-mono font-bold text-emerald-400">
+                            <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
                               Net: {formatIdr(netVal)}
                             </span>
                           </div>
@@ -736,18 +864,18 @@ export default function CrmB2bModule({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => openProfileModal(comp.id, true)}
-                          className="px-2.5 py-1 rounded-xl bg-[#FFDB00]/15 border border-[#FFDB00]/50 text-[#FFDB00] text-[11px] font-bold flex items-center gap-1 hover:bg-[#FFDB00]/25"
+                          className="px-2.5 py-1 rounded-xl bg-[#9A6B3F]/12 border border-[#9A6B3F]/40 text-[#7A512B] dark:text-[#D6AE80] text-[11px] font-bold flex items-center gap-1 hover:bg-[#9A6B3F]/20 whitespace-nowrap"
                         >
                           <BadgePercent className="w-3 h-3" />
                           {discounted ? 'Ubah Diskon' : 'Beri Diskon'}
                         </button>
                         <button
                           onClick={() => openProfileModal(comp.id, false)}
-                          className={`px-3 py-1 rounded-xl border ${t.border} text-[11px] font-semibold flex items-center gap-1 hover:border-[#0058A3]`}
+                          className={`px-3 py-1 rounded-xl border ${t.border} text-[11px] font-semibold flex items-center gap-1 hover:border-[#9A6B3F] whitespace-nowrap`}
                         >
                           <Building2 className="w-3 h-3" />
                           Buka Profil
@@ -757,21 +885,47 @@ export default function CrmB2bModule({
                   </div>
                 );
               })}
-            </div>
+              </div>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between pt-2 text-[11px]">
+                  <span className={`font-mono tabular-nums ${t.textSec}`}>
+                    Halaman {safePage} dari {totalPages} · {filteredList.length} entitas
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setListPage((p) => Math.max(1, p - 1))}
+                      className={`px-3 py-1 rounded-lg border ${t.border} ${t.surface} disabled:opacity-40 font-semibold`}
+                    >
+                      Sebelumnya
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setListPage((p) => Math.min(totalPages, p + 1))}
+                      className={`px-3 py-1 rounded-lg border ${t.border} ${t.surface} disabled:opacity-40 font-semibold`}
+                    >
+                      Berikutnya
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </>
       )}
 
-      {/* TAB 4: JADWAL TIM PIC & AMBIL DATA */}
+      {/* TAB 4: JADWAL TIM & AMBIL DATA */}
       {activeSubTab === 'followups' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-[#0058A3]/25 border border-[#0058A3]/50 flex items-center justify-center text-sky-400">
+              <div className="w-8 h-8 rounded-xl bg-[#9A6B3F]/15 border border-[#9A6B3F]/35 flex items-center justify-center text-[#9A6B3F] dark:text-[#C59B6D]">
                 <CrmScheduleIcon className="w-4 h-4" active variant="staff" />
               </div>
               <div>
-                <h3 className="text-sm font-bold">Jadwal Kerja Tim PIC B2B</h3>
+                <h3 className="text-sm font-bold">Jadwal Kerja Tim Internal</h3>
                 <p className={`text-[10px] ${t.textSec}`}>
                   {openSchedules.length} aktif · {overdueSchedules.length} melewati batas waktu
                 </p>
@@ -781,21 +935,21 @@ export default function CrmB2bModule({
               <button
                 type="button"
                 onClick={() => setScheduleSubMode('list')}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border whitespace-nowrap ${
                   scheduleSubMode === 'list'
-                    ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                    ? 'bg-[#2B2620] text-[#FAF8F4] border-[#9A6B3F]'
                     : `${t.border} ${t.surface}`
                 }`}
               >
-                Jadwal Per PIC
+                Jadwal Per Tim
               </button>
               <button
                 type="button"
                 onClick={() => setScheduleSubMode('capture')}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border flex items-center gap-1 ${
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border flex items-center gap-1 whitespace-nowrap ${
                   scheduleSubMode === 'capture'
-                    ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
-                    : 'bg-[#FFDB00]/15 text-[#FFDB00] border-[#FFDB00]/45'
+                    ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
+                    : 'bg-[#9A6B3F]/12 text-[#7A512B] dark:text-[#D6AE80] border-[#9A6B3F]/40'
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
@@ -806,13 +960,13 @@ export default function CrmB2bModule({
 
           {/* MENU KHUSUS: AMBIL DATA PERUSAHAAN -> AUTO MASUK JADWAL */}
           {scheduleSubMode === 'capture' && (
-            <div className={`p-3.5 rounded-2xl border border-[#FFDB00]/40 ${t.surface} space-y-3 text-xs`}>
+            <div className={`p-3.5 rounded-2xl border border-[#9A6B3F]/45 ${t.surface} space-y-3 text-xs`}>
               <div>
                 <p className={`text-[11px] font-extrabold uppercase tracking-wider ${t.primary}`}>
                   Menu Ambil Data Perusahaan &amp; Buat Jadwal Otomatis
                 </p>
                 <p className={`text-[10.5px] ${t.textSec}`}>
-                  Ketik atau pilih nama perusahaan untuk menarik data &amp; PIC otomatis, lalu isi
+                  Ketik atau pilih nama perusahaan untuk menarik data &amp; kontak otomatis, lalu isi
                   catatan serta tanggal batas waktu agar tidak lupa.
                 </p>
               </div>
@@ -830,7 +984,7 @@ export default function CrmB2bModule({
                       setCaptureCompanyId(null);
                     }}
                     placeholder="Ketik nama PT / Brand perusahaan (contoh: Nusantara, Cakra, Sinar)..."
-                    className={`w-full pl-8 pr-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#FFDB00]`}
+                    className={`w-full pl-8 pr-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#9A6B3F]`}
                   />
                 </div>
                 <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -843,7 +997,7 @@ export default function CrmB2bModule({
                         onClick={() => selectCompanyForSchedule(comp)}
                         className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 transition-colors ${
                           selected
-                            ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00] font-extrabold'
+                            ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F] font-extrabold'
                             : `${t.border} ${t.surfaceVar}`
                         }`}
                       >
@@ -855,15 +1009,15 @@ export default function CrmB2bModule({
               </div>
 
               {resolvedCaptureCompany ? (
-                <div className="p-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 space-y-1">
-                  <p className="text-[11px] font-extrabold text-emerald-400">
+                <div className="p-2.5 rounded-xl border border-emerald-600/35 bg-emerald-500/10 space-y-1">
+                  <p className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400">
                     Data Perusahaan Terambil: {resolvedCaptureCompany.ptName}
                   </p>
                   <p className={`text-[10px] ${t.textSec}`}>
-                    {resolvedCaptureCompany.industry} • {resolvedCaptureCompany.city} • PIC Klien:{' '}
+                    {resolvedCaptureCompany.industry} • {resolvedCaptureCompany.city} • Kontak Klien:{' '}
                     {resolvedCaptureCompany.pics[0]?.fullName || '-'} (
-                    {resolvedCaptureCompany.pics[0]?.whatsappPhone || '-'}) • PIC Internal:{' '}
-                    <strong className="text-white">{resolvedCaptureCompany.assignedStaff}</strong>
+                    {resolvedCaptureCompany.pics[0]?.whatsappPhone || '-'}) • Penanggung Jawab:{' '}
+                    <strong className={t.text}>{resolvedCaptureCompany.assignedStaff}</strong>
                   </p>
                 </div>
               ) : (
@@ -876,7 +1030,7 @@ export default function CrmB2bModule({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className={`text-[10.5px] font-bold ${t.textSec}`}>
-                    2. Tim PIC Internal (Khusus Username Tim) *
+                    2. Tim Penanggung Jawab (Username Tim) *
                   </span>
                   <select
                     value={capturePicUsername}
@@ -911,7 +1065,7 @@ export default function CrmB2bModule({
                     onClick={() => setCaptureAgenda(ag)}
                     className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                       captureAgenda === ag
-                        ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                        ? 'bg-[#2B2620] text-[#FAF8F4] border-[#9A6B3F]'
                         : `${t.border} ${t.surfaceVar} ${t.textSec}`
                     }`}
                   >
@@ -967,7 +1121,7 @@ export default function CrmB2bModule({
                 </label>
               </div>
 
-              <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-start gap-2 text-[10.5px] text-amber-300">
+              <div className="p-2 rounded-xl bg-amber-500/12 border border-amber-600/35 flex items-start gap-2 text-[10.5px] text-amber-800 dark:text-amber-300">
                 <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>
                   Jika pekerjaan melewati batas tanggal &amp; jam tanpa diselesaikan, status otomatis
@@ -980,11 +1134,11 @@ export default function CrmB2bModule({
                 type="button"
                 onClick={() => {
                   if (!resolvedCaptureCompany) {
-                    onShowToast('Pilih atau ketik nama perusahaan B2B yang valid terlebih dahulu!');
+                    onShowToast('Pilih atau ketik nama perusahaan yang valid terlebih dahulu!');
                     return;
                   }
                   if (!captureNotes.trim()) {
-                    onShowToast('Isi catatan jadwal agar tim PIC tidak lupa!');
+                    onShowToast('Isi catatan jadwal agar tim tidak lupa!');
                     return;
                   }
                   onAddWorkSchedule({
@@ -1002,24 +1156,24 @@ export default function CrmB2bModule({
                   setSelectedPicFilter(capturePicUsername);
                   setScheduleSubMode('list');
                   onShowToast(
-                    `Jadwal "${captureAgenda.trim() || 'Pengajuan Pertemuan'}" masuk ke PIC ${capturePicUsername}!`
+                    `Jadwal "${captureAgenda.trim() || 'Pengajuan Pertemuan'}" masuk ke Tim ${capturePicUsername}!`
                   );
                 }}
-                className="w-full py-2.5 rounded-xl bg-[#FFDB00] text-[#111111] font-extrabold text-xs shadow-sm"
+                className="w-full py-2.5 rounded-xl bg-[#9A6B3F] hover:bg-[#825730] text-[#FAF8F4] font-extrabold text-xs shadow-sm"
               >
-                Ambil Data &amp; Masukkan ke Jadwal PIC
+                Ambil Data &amp; Masukkan ke Jadwal Tim
               </button>
             </div>
           )}
 
-          {/* JADWAL PER TIM PIC INTERNAL */}
+          {/* JADWAL PER TIM INTERNAL */}
           {scheduleSubMode === 'list' && (
             <>
               <div className={`p-3 rounded-2xl border ${t.border} ${t.surface} space-y-2`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className={`text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 ${t.textSec}`}>
                     <Users className={`w-3.5 h-3.5 ${t.primary}`} />
-                    Filter Jadwal Berdasarkan Tim PIC Internal
+                    Filter Jadwal Berdasarkan Tim Internal
                   </span>
                   <button
                     type="button"
@@ -1036,11 +1190,11 @@ export default function CrmB2bModule({
                     onClick={() => setSelectedPicFilter('ALL')}
                     className={`px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 ${
                       selectedPicFilter === 'ALL'
-                        ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                        ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                         : `${t.border} ${t.surfaceVar}`
                     }`}
                   >
-                    Semua PIC ({workSchedules.length})
+                    Semua Tim ({workSchedules.length})
                   </button>
                   {internalStaffUsers.map((staff) => {
                     const picList = workSchedules.filter(
@@ -1059,15 +1213,15 @@ export default function CrmB2bModule({
                         onClick={() => setSelectedPicFilter(staff.identifier)}
                         className={`px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 flex items-center gap-1 ${
                           active
-                            ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                            ? 'bg-[#2B2620] text-[#FAF8F4] border-[#9A6B3F]'
                             : `${t.border} ${t.surfaceVar}`
                         }`}
                       >
                         <span>
-                          PIC {staff.identifier} ({picOpen})
+                          Tim {staff.identifier} ({picOpen})
                         </span>
                         {picLate > 0 && (
-                          <span className="px-1 py-0.2 rounded-full bg-red-500 text-white text-[8.5px] font-extrabold">
+                          <span className="px-1 py-0.2 rounded-full bg-red-600 text-white text-[8.5px] font-extrabold">
                             {picLate} telat
                           </span>
                         )}
@@ -1091,7 +1245,7 @@ export default function CrmB2bModule({
                       onClick={() => setScheduleStatusFilter(st.id)}
                       className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border shrink-0 ${
                         scheduleStatusFilter === st.id
-                          ? 'bg-[#0058A3] text-white border-[#FFDB00]'
+                          ? 'bg-[#2B2620] text-[#FAF8F4] border-[#9A6B3F]'
                           : `${t.border} ${t.surfaceVar} ${t.textSec}`
                       }`}
                     >
@@ -1103,7 +1257,7 @@ export default function CrmB2bModule({
 
               {filteredWorkSchedules.length === 0 ? (
                 <div className={`p-4 rounded-2xl border ${t.border} ${t.surface} text-xs ${t.textSec}`}>
-                  Belum ada jadwal pada filter PIC ini. Klik &ldquo;Ambil Data &amp; Buat Jadwal&rdquo;
+                  Belum ada jadwal pada filter tim ini. Klik &ldquo;Ambil Data &amp; Buat Jadwal&rdquo;
                   untuk menambahkan jadwal baru.
                 </div>
               ) : (
@@ -1117,9 +1271,9 @@ export default function CrmB2bModule({
                         key={sched.id}
                         className={`p-3 rounded-2xl border ${
                           isOverdue
-                            ? 'border-red-500/50 bg-red-500/5'
+                            ? 'border-red-500/45 bg-red-500/5'
                             : isToday
-                            ? 'border-[#FFDB00]/45 ' + t.surface
+                            ? 'border-[#9A6B3F]/45 ' + t.surface
                             : `${t.border} ${t.surface}`
                         } space-y-2`}
                       >
@@ -1129,12 +1283,12 @@ export default function CrmB2bModule({
                               type="checkbox"
                               checked={isDone}
                               onChange={(e) => onToggleWorkSchedule(sched.id, e.target.checked)}
-                              className="mt-1 accent-[#0058A3]"
+                              className="mt-1 accent-[#9A6B3F]"
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="px-1.5 py-0.5 rounded bg-[#0058A3] text-[#FFDB00] font-mono text-[9.5px] font-extrabold">
-                                  PIC {sched.picUsername}
+                                <span className="px-1.5 py-0.5 rounded bg-[#2B2620] text-[#E6C79C] font-mono text-[9.5px] font-extrabold">
+                                  Tim {sched.picUsername}
                                 </span>
                                 <p className="text-xs font-extrabold truncate">{sched.ptName}</p>
                               </div>
@@ -1151,12 +1305,12 @@ export default function CrmB2bModule({
                           <span
                             className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold shrink-0 flex items-center gap-1 ${
                               isDone
-                                ? 'bg-emerald-500/20 text-emerald-400'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                                 : isOverdue
-                                ? 'bg-red-500/20 text-red-400 border border-red-500/40'
+                                ? 'bg-red-500/15 text-red-700 dark:text-red-400 border border-red-500/40'
                                 : isToday
-                                ? 'bg-[#FFDB00]/20 text-[#FFDB00]'
-                                : 'bg-sky-500/20 text-sky-400'
+                                ? 'bg-[#9A6B3F]/15 text-[#7A512B] dark:text-[#D6AE80]'
+                                : 'bg-[#EFEAE0] dark:bg-white/10 text-[#6E685F] dark:text-[#B8AFA2]'
                             }`}
                           >
                             {isOverdue && <AlertTriangle className="w-2.5 h-2.5" />}
@@ -1172,17 +1326,17 @@ export default function CrmB2bModule({
 
                         <p className={`text-[11px] ${t.textSec} leading-snug`}>{sched.notes}</p>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10 text-[10px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-black/10 dark:border-white/10 text-[10px]">
                           <div className={`space-y-0.5 ${t.textSec}`}>
                             <p>
                               Jadwal: <strong className="font-mono">{sched.scheduledDate}</strong> •
                               Batas Waktu:{' '}
-                              <strong className={isOverdue ? 'text-red-400 font-mono' : 'font-mono'}>
+                              <strong className={isOverdue ? 'text-red-700 dark:text-red-400 font-mono' : 'font-mono'}>
                                 {sched.dueDate} {sched.dueTime} WIB
                               </strong>
                             </p>
                             {isOverdue && (
-                              <p className="text-red-400 font-semibold">
+                              <p className="text-red-700 dark:text-red-400 font-semibold">
                                 Terlambat — otomatis dikirim ke Notif Khusus Pekerjaan Admin
                               </p>
                             )}
@@ -1194,7 +1348,7 @@ export default function CrmB2bModule({
                               className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${
                                 isDone
                                   ? `${t.border} ${t.surfaceVar}`
-                                  : 'bg-emerald-600/20 text-emerald-400 border-emerald-500/40'
+                                  : 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/35'
                               }`}
                             >
                               {isDone ? 'Buka Lagi' : 'Selesaikan'}
@@ -1244,7 +1398,7 @@ export default function CrmB2bModule({
                               type="checkbox"
                               checked={act.isFollowUpDone}
                               onChange={(e) => onToggleFollowUp(comp.id, act.id, e.target.checked)}
-                              className="mt-1 accent-[#0058A3]"
+                              className="mt-1 accent-[#9A6B3F]"
                             />
                             <div className="flex-1 min-w-0">
                               <p className="text-[11px] font-bold">{comp.ptName}</p>
@@ -1281,6 +1435,7 @@ export default function CrmB2bModule({
           initialCompany={editingCompany}
           savedDraft={editingCompany ? null : b2bDraft}
           defaultStaff={currentStaffId}
+          capturedUtm={capturedUtm}
           onClose={() => setShowAddEditModal(false)}
           onOpenExistingCompany={(comp, openOrder) => {
             setShowAddEditModal(false);
@@ -1298,8 +1453,8 @@ export default function CrmB2bModule({
               onSaveDraft(null);
               onShowToast(
                 initialSchedule
-                  ? `${payload.ptName} & jadwal PIC ${initialSchedule.picUsername} berhasil disimpan!`
-                  : `${payload.ptName} ditambahkan ke B2B Prospects!`
+                  ? `${payload.ptName} & jadwal Tim ${initialSchedule.picUsername} berhasil disimpan!`
+                  : `${payload.ptName} ditambahkan ke Prospek Perusahaan!`
               );
             }
             setShowAddEditModal(false);
@@ -1318,6 +1473,8 @@ export default function CrmB2bModule({
           currentStaffId={currentStaffId}
           initialOpenDiscount={openDiscountInProfile}
           initialOpenOrder={openOrderInProfile}
+          onDbUpdated={onDbUpdated}
+          onShowToast={onShowToast}
           onClose={() => {
             setDetailCompanyId(null);
             setOpenDiscountInProfile(false);
@@ -1340,7 +1497,7 @@ export default function CrmB2bModule({
           onConvertToCustomer={(approvedAtIso) => {
             onConvertToCustomer(detailCompany.id, approvedAtIso);
             onShowToast(
-              `${detailCompany.ptName} resmi menjadi Customer B2B (Disetujui: ${formatIsoDateDisplay(
+              `${detailCompany.ptName} resmi menjadi Klien Resmi (Disetujui: ${formatIsoDateDisplay(
                 approvedAtIso
               )})!`
             );
@@ -1364,17 +1521,17 @@ export default function CrmB2bModule({
             onUpdateCompany(detailCompany.id, {
               pics: [...detailCompany.pics, { ...pic, id: nextId }],
             });
-            onShowToast(`PIC ${pic.fullName} ditambahkan!`);
+            onShowToast(`Kontak ${pic.fullName} ditambahkan!`);
           }}
           onDeletePic={(picId) => {
             onUpdateCompany(detailCompany.id, {
               pics: detailCompany.pics.filter((p) => p.id !== picId),
             });
-            onShowToast('PIC dihapus');
+            onShowToast('Kontak dihapus');
           }}
           onAddActivity={(act) => {
             onAddActivity(detailCompany.id, act);
-            onShowToast('Aktivitas / Follow-up B2B tersimpan!');
+            onShowToast('Aktivitas / Follow-up tersimpan!');
           }}
           onToggleFollowUp={(actId, done) =>
             onToggleFollowUp(detailCompany.id, actId, done)
@@ -1405,6 +1562,7 @@ function AddOrEditB2bModal({
   initialCompany,
   savedDraft,
   defaultStaff,
+  capturedUtm,
   onClose,
   onOpenExistingCompany,
   onAutoSaveDraft,
@@ -1417,6 +1575,7 @@ function AddOrEditB2bModal({
   initialCompany: B2bCompany | null;
   savedDraft: B2bCompanyDraft | null;
   defaultStaff: string;
+  capturedUtm?: UtmParams | null;
   onClose: () => void;
   onOpenExistingCompany: (comp: B2bCompany, openOrder: boolean) => void;
   onAutoSaveDraft: (draft: B2bCompanyDraft | null) => void;
@@ -1442,9 +1601,12 @@ function AddOrEditB2bModal({
 
   const [ptName, setPtName] = useState(seed?.ptName || '');
   const [brandName, setBrandName] = useState(seed?.brandName || '');
-  const [industry, setIndustry] = useState(seed?.industry || 'Properti & Desain Interior');
+  const [industry, setIndustry] = useState(seed?.industry || 'Properti & Pengembang Residensial');
   const [address, setAddress] = useState(seed?.address || '');
   const [city, setCity] = useState(seed?.city || '');
+  const [province, setProvince] = useState(
+    seed?.province || (seed?.city ? inferProvinceFromCity(seed.city) : 'DKI Jakarta')
+  );
   const [country, setCountry] = useState(seed?.country || 'Indonesia');
   const [website, setWebsite] = useState(seed?.website || '');
   const [companyPhone, setCompanyPhone] = useState(seed?.companyPhone || '');
@@ -1453,8 +1615,26 @@ function AddOrEditB2bModal({
   const [companySize, setCompanySize] = useState(seed?.companySize || '10 - 50 Karyawan');
 
   const [leadSource, setLeadSource] = useState(seed?.leadSource || 'Outbound Sales');
+  const [customerSource, setCustomerSource] = useState<CustomerSource>(() => {
+    if (seed?.customerSource && CUSTOMER_SOURCES.includes(seed.customerSource)) {
+      return seed.customerSource;
+    }
+    if (capturedUtm?.utm_source && isCreate) {
+      return inferCustomerSourceFromLeadSource(capturedUtm.utm_source);
+    }
+    return 'Belum Diketahui';
+  });
+  const [firstTouchAttribution, setFirstTouchAttribution] = useState(
+    seed?.firstTouchAttribution || capturedUtm?.utm_source || ''
+  );
+  const [lastTouchAttribution, setLastTouchAttribution] = useState(
+    seed?.lastTouchAttribution || ''
+  );
+  const [campaignName, setCampaignName] = useState(
+    seed?.campaignName || capturedUtm?.utm_campaign || ''
+  );
   const [interestedProduct, setInterestedProduct] = useState(
-    seed?.interestedProduct || 'Meja Kerja MICKE & Lemari Laci ALEX'
+    seed?.interestedProduct || products[0]?.name || 'Paket Studi Kelayakan Lahan & Pasar'
   );
   const [estimatedValueText, setEstimatedValueText] = useState(
     initialCompany
@@ -1462,9 +1642,9 @@ function AddOrEditB2bModal({
       : savedDraft?.estimatedValueText || ''
   );
 
-  // Goods price helper + manual discount inside B2B form
+  // Consultancy package helper + manual discount inside company form
   const [selectedProdId, setSelectedProdId] = useState<number>(products[0]?.id || 1);
-  const [selectedProdQty, setSelectedProdQty] = useState<number>(10);
+  const [selectedProdQty, setSelectedProdQty] = useState<number>(1);
   const [discountPercent, setDiscountPercent] = useState<number>(
     initialCompany
       ? initialCompany.discountPercent || 0
@@ -1478,7 +1658,7 @@ function AddOrEditB2bModal({
       : savedDraft?.discountFixedText || ''
   );
   const [discountCode, setDiscountCode] = useState<string>(
-    initialCompany?.discountCode || savedDraft?.discountCode || 'IKEA-B2B-MANUAL'
+    initialCompany?.discountCode || savedDraft?.discountCode || 'RRP-MANUAL'
   );
   const [discountNote, setDiscountNote] = useState<string>(
     initialCompany?.discountNote || savedDraft?.discountNote || ''
@@ -1555,6 +1735,7 @@ function AddOrEditB2bModal({
         industry,
         address,
         city,
+        province,
         country,
         website,
         companyPhone,
@@ -1562,6 +1743,10 @@ function AddOrEditB2bModal({
         npwp,
         companySize,
         leadSource,
+        customerSource,
+        firstTouchAttribution,
+        lastTouchAttribution,
+        campaignName,
         interestedProduct,
         businessNeeds: '',
         estimatedValueText,
@@ -1585,6 +1770,7 @@ function AddOrEditB2bModal({
     industry,
     address,
     city,
+    province,
     country,
     website,
     companyPhone,
@@ -1592,6 +1778,10 @@ function AddOrEditB2bModal({
     npwp,
     companySize,
     leadSource,
+    customerSource,
+    firstTouchAttribution,
+    lastTouchAttribution,
+    campaignName,
     interestedProduct,
     estimatedValueText,
     discountPercent,
@@ -1612,14 +1802,14 @@ function AddOrEditB2bModal({
     }
     const validPics = pics.filter((p) => p.fullName.trim() && p.whatsappPhone.trim());
     if (validPics.length === 0) {
-      setErrorMsg('Harap isi minimal 1 PIC (Nama Lengkap & No. WhatsApp/Telepon) (*).');
+      setErrorMsg('Harap isi minimal 1 Kontak Utama (Nama Lengkap & No. WhatsApp/Telepon) (*).');
       return;
     }
     const validStaff = internalStaffUsers.find(
       (u) => u.identifier.toUpperCase() === assignedStaff.trim().toUpperCase()
     );
     if (!validStaff) {
-      setErrorMsg('Pilih Tim PIC Internal dari daftar username tim internal yang terdaftar (*).');
+      setErrorMsg('Pilih Tim Penanggung Jawab dari daftar username tim internal yang terdaftar (*).');
       return;
     }
 
@@ -1650,19 +1840,26 @@ function AddOrEditB2bModal({
         industry: industry.trim(),
         address: address.trim() || '-',
         city: city.trim(),
+        province: province.trim() || inferProvinceFromCity(city.trim()),
         country: country.trim() || 'Indonesia',
         website: website.trim(),
         companyPhone: companyPhone.trim() || validPics[0].whatsappPhone.trim(),
         companyEmail: companyEmail.trim() || validPics[0].email.trim() || '-',
         npwp: npwp.trim(),
         companySize: companySize.trim(),
-        leadSource: leadSource.trim(),
+        leadSource: leadSource.trim() || customerSource,
+        customerSource,
+        firstTouchAttribution: firstTouchAttribution.trim() || customerSource,
+        lastTouchAttribution: lastTouchAttribution.trim() || customerSource,
+        campaignName: campaignName.trim(),
+        utmParams: initialCompany?.utmParams || capturedUtm || undefined,
+        sourceHistory: initialCompany?.sourceHistory || [],
         interestedProduct: interestedProduct.trim(),
         businessNeeds: initialCompany?.businessNeeds || '',
         estimatedValueIdr: nextEstimated,
         discountPercent: hasManualDisc ? discountPercent : 0,
         discountFixedIdr: hasManualDisc ? nextFixed : 0,
-        discountCode: hasManualDisc ? discountCode.trim() || 'IKEA-B2B-MANUAL' : undefined,
+        discountCode: hasManualDisc ? discountCode.trim() || 'RRP-MANUAL' : undefined,
         discountNote: hasManualDisc ? discountNote.trim() : undefined,
         discountedValueIdr: hasManualDisc ? nextBreakdown.net : undefined,
         cooperationNotes: cooperationNotes.trim(),
@@ -1684,29 +1881,29 @@ function AddOrEditB2bModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3">
       <div
-        className={`w-full max-w-md max-h-[86dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
+        className={`w-full max-w-lg max-h-[88dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
       >
         <div className={`px-4 py-3 border-b ${t.border} flex items-center justify-between gap-2 shrink-0`}>
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
               title="Kembali"
               aria-label="Kembali"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
             <h3 className="text-sm font-bold truncate">
-              {isCreate ? 'Tambah Klien B2B (Add Company)' : 'Edit Perusahaan B2B'}
+              {isCreate ? 'Tambah Klien (Add Company)' : 'Edit Perusahaan'}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+            className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
             title="Kembali / Tutup"
             aria-label="Kembali / Tutup"
           >
@@ -1716,7 +1913,7 @@ function AddOrEditB2bModal({
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3 text-xs">
           {errorMsg && (
-            <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-400 text-[11px]">
+            <div className="p-2.5 rounded-xl bg-red-500/12 border border-red-500/40 text-red-700 dark:text-red-400 text-[11px]">
               {errorMsg}
             </div>
           )}
@@ -1745,14 +1942,14 @@ function AddOrEditB2bModal({
               });
               if (!matched) return null;
               return matched.isCustomer ? (
-                <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/45 space-y-1.5">
-                  <p className="text-[11px] font-extrabold text-emerald-400">
+                <div className="p-2.5 rounded-xl bg-emerald-500/12 border border-emerald-600/40 space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400">
                     Perusahaan Sudah Terdaftar &amp; Resmi Jadi Klien: {matched.ptName}
                   </p>
                   <p className={`text-[10px] ${t.textSec}`}>
                     Disetujui: {matched.approvedAt || matched.convertedAt || '-'} • Tim internal
-                    dapat langsung menginput data pembelian ke profil perusahaan ini tanpa membuat
-                    data baru.
+                    dapat langsung menginput kontrak konsultansi ke profil perusahaan ini tanpa
+                    membuat data baru.
                   </p>
                   <button
                     type="button"
@@ -1760,22 +1957,22 @@ function AddOrEditB2bModal({
                     className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center justify-center gap-1"
                   >
                     <ShoppingBag className="w-3.5 h-3.5" />
-                    Langsung Input Pembelian ke Klien Ini
+                    Langsung Input Kontrak ke Klien Ini
                   </button>
                 </div>
               ) : (
-                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/45 space-y-1.5">
-                  <p className="text-[11px] font-extrabold text-amber-300">
+                <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-600/40 space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
                     Perusahaan Sudah Ada di Prospek: {matched.ptName}
                   </p>
                   <p className={`text-[10px] ${t.textSec}`}>
-                    Status saat ini masih Prospek ({matched.prospectStatus}). Pembelian tidak dapat
-                    ditambahkan sebelum perusahaan disetujui menjadi Klien Resmi.
+                    Status saat ini masih Prospek ({matched.prospectStatus}). Kontrak resmi tidak
+                    dapat ditambahkan sebelum perusahaan disetujui menjadi Klien Resmi.
                   </p>
                   <button
                     type="button"
                     onClick={() => onOpenExistingCompany(matched, false)}
-                    className="w-full py-1.5 rounded-lg bg-[#FFDB00] text-[#111111] text-[11px] font-extrabold"
+                    className="w-full py-1.5 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] text-[11px] font-extrabold"
                   >
                     Buka Profil Prospek
                   </button>
@@ -1785,7 +1982,7 @@ function AddOrEditB2bModal({
           <input
             value={brandName}
             onChange={(e) => setBrandName(e.target.value)}
-            placeholder="Nama Brand"
+            placeholder="Nama Brand / Grup Properti"
             className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
           />
           <div className="grid grid-cols-2 gap-2">
@@ -1795,12 +1992,13 @@ function AddOrEditB2bModal({
               className={`px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
             >
               {[
-                'Properti & Desain Interior',
+                'Properti & Pengembang Residensial',
                 'Hotel & Hospitality',
-                'Coworking & Perkantoran',
-                'F&B / Cafe & Restoran',
-                'Arsitektur & Kontraktor',
-                'Korporasi & Pendidikan',
+                'Korporasi & Perkantoran',
+                'Ritel & Pusat Perbelanjaan',
+                'Kawasan Industri & Logistik',
+                'Arsitektur & Tata Ruang',
+                'Kesehatan & Pendidikan',
                 'Lainnya',
               ].map((opt) => (
                 <option key={opt} value={opt}>
@@ -1810,11 +2008,21 @@ function AddOrEditB2bModal({
             </select>
             <input
               value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder="Kota *"
+              onChange={(e) => {
+                const nextCity = e.target.value;
+                setCity(nextCity);
+                setProvince(inferProvinceFromCity(nextCity));
+              }}
+              placeholder="Kota / Kabupaten *"
               className={`px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
             />
           </div>
+          <input
+            value={province}
+            onChange={(e) => setProvince(e.target.value)}
+            placeholder="Provinsi (misal: DKI Jakarta, Jawa Barat, Jawa Timur)"
+            className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
+          />
           <input
             value={address}
             onChange={(e) => setAddress(e.target.value)}
@@ -1866,21 +2074,21 @@ function AddOrEditB2bModal({
 
           <div className="pt-2 border-t border-neutral-700/40 flex items-center justify-between">
             <p className={`text-[11px] font-bold uppercase tracking-wider ${t.primary}`}>
-              B. Informasi PIC ({pics.length})
+              B. Informasi Kontak ({pics.length})
             </p>
             <button
               onClick={() => setPics((prev) => [...prev, EMPTY_PIC(false)])}
               className={`text-[11px] font-bold flex items-center gap-1 ${t.primary}`}
             >
               <UserPlus className="w-3.5 h-3.5" />
-              Tambah PIC
+              Tambah Kontak
             </button>
           </div>
 
           {pics.map((pic, idx) => (
             <div key={idx} className={`p-3 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold">PIC #{idx + 1}</span>
+                <span className="text-[11px] font-bold">Kontak #{idx + 1}</span>
                 {pics.length > 1 && (
                   <button
                     onClick={() => setPics((prev) => prev.filter((_, i) => i !== idx))}
@@ -1897,7 +2105,7 @@ function AddOrEditB2bModal({
                     prev.map((item, i) => (i === idx ? { ...item, fullName: e.target.value } : item))
                   )
                 }
-                placeholder="Nama Lengkap PIC *"
+                placeholder="Nama Lengkap Kontak *"
                 className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
               />
               <div className="grid grid-cols-2 gap-2">
@@ -1931,33 +2139,92 @@ function AddOrEditB2bModal({
                     prev.map((item, i) => (i === idx ? { ...item, email: e.target.value } : item))
                   )
                 }
-                placeholder="Email PIC"
+                placeholder="Email Kontak"
                 className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
               />
             </div>
           ))}
 
           <p className={`text-[11px] font-bold uppercase tracking-wider pt-2 ${t.primary}`}>
-            C. Harga Barang, Diskon Manual & Status Prospek
+            C. Estimasi Kontrak, Diskon Retainer &amp; Status Prospek
           </p>
+          <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
+            <p className={`text-[10.5px] font-bold uppercase tracking-wider ${t.primary}`}>
+              Sumber Customer &amp; Atribusi
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className={`text-[10px] font-bold ${t.textSec}`}>
+                  Sumber Customer *
+                </span>
+                <select
+                  value={customerSource}
+                  onChange={(e) => setCustomerSource(e.target.value as CustomerSource)}
+                  className={`w-full px-3 py-2 rounded-xl border border-[#9A6B3F]/60 ${t.inputBg} font-semibold`}
+                >
+                  {CUSTOMER_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className={`text-[10px] font-semibold ${t.textSec}`}>Kampanye Pemasaran</span>
+                <input
+                  value={campaignName}
+                  onChange={(e) => setCampaignName(e.target.value)}
+                  placeholder="cth: Pameran Properti Jakarta Q4"
+                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className={`text-[10px] font-semibold ${t.textSec}`}>First Touch Attribution</span>
+                <input
+                  value={firstTouchAttribution}
+                  onChange={(e) => setFirstTouchAttribution(e.target.value)}
+                  placeholder="Kontak awal (cth: Instagram Ads)"
+                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className={`text-[10px] font-semibold ${t.textSec}`}>Last Touch Attribution</span>
+                <input
+                  value={lastTouchAttribution}
+                  onChange={(e) => setLastTouchAttribution(e.target.value)}
+                  placeholder="Kontak sebelum deal (cth: WhatsApp Kontak)"
+                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
+                />
+              </label>
+            </div>
+            {capturedUtm && (capturedUtm.utm_source || capturedUtm.utm_campaign) && (
+              <p className={`text-[10px] font-mono ${t.textSec}`}>
+                UTM Terdeteksi: source={capturedUtm.utm_source || '-'} · medium=
+                {capturedUtm.utm_medium || '-'} · campaign={capturedUtm.utm_campaign || '-'}
+              </p>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <label className="space-y-1">
-              <span className={`text-[10px] font-semibold ${t.textSec}`}>Sumber Lead</span>
+              <span className={`text-[10px] font-semibold ${t.textSec}`}>Catatan Sumber Lead Internal</span>
               <input
                 value={leadSource}
                 onChange={(e) => setLeadSource(e.target.value)}
-                placeholder="Sumber Lead"
+                placeholder="Catatan internal"
                 className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
               />
             </label>
             <label className="space-y-1">
               <span className={`text-[10px] font-bold ${t.primary}`}>
-                Tim PIC Internal (Khusus Username Tim) *
+                Penanggung Jawab Tim Internal (Username Tim) *
               </span>
               <select
                 value={assignedStaff}
                 onChange={(e) => setAssignedStaff(e.target.value)}
-                className={`w-full px-3 py-2 rounded-xl border border-[#0058A3]/60 ${t.inputBg} font-semibold`}
+                className={`w-full px-3 py-2 rounded-xl border border-[#9A6B3F]/60 ${t.inputBg} font-semibold`}
               >
                 {internalStaffUsers.map((u) => (
                   <option key={u.identifier} value={u.identifier}>
@@ -1970,17 +2237,17 @@ function AddOrEditB2bModal({
           </div>
 
           {isCreate && (
-            <div className={`p-3 rounded-xl border border-[#0058A3]/45 ${t.surfaceVar} space-y-2`}>
+            <div className={`p-3 rounded-xl border border-[#9A6B3F]/40 ${t.surfaceVar} space-y-2`}>
               <label className="flex items-center justify-between gap-2 cursor-pointer">
                 <span className="text-[11px] font-extrabold flex items-center gap-1.5">
                   <Calendar className={`w-3.5 h-3.5 ${t.primary}`} />
-                  Jadwal Awal Tim PIC ({assignedStaff})
+                  Jadwal Awal Tim ({assignedStaff})
                 </span>
                 <input
                   type="checkbox"
                   checked={createInitialSchedule}
                   onChange={(e) => setCreateInitialSchedule(e.target.checked)}
-                  className="accent-[#0058A3]"
+                  className="accent-[#9A6B3F]"
                 />
               </label>
               {createInitialSchedule && (
@@ -2027,7 +2294,7 @@ function AddOrEditB2bModal({
             <div className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
               <p className="text-[10px] font-bold flex items-center gap-1">
                 <Calculator className={`w-3 h-3 ${t.primary}`} />
-                Hitung Harga Barang IKEA Otomatis (Opsional)
+                Hitung Nilai Paket Konsultansi Ruangrupa Otomatis (Opsional)
               </p>
               <div className="grid grid-cols-3 gap-1.5">
                 <select
@@ -2047,7 +2314,7 @@ function AddOrEditB2bModal({
                   max={5000}
                   value={selectedProdQty}
                   onChange={(e) => setSelectedProdQty(Math.max(1, Number(e.target.value) || 1))}
-                  placeholder="Qty"
+                  placeholder="Fase"
                   className={`px-2 py-1.5 rounded-lg border ${t.border} ${t.inputBg} text-[11px] font-mono`}
                 />
               </div>
@@ -2058,9 +2325,9 @@ function AddOrEditB2bModal({
                 <button
                   type="button"
                   onClick={handleFillFromProduct}
-                  className="px-2.5 py-1 rounded-lg bg-[#0058A3] text-white text-[10px] font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-[#2B2620] text-[#FAF8F4] text-[10px] font-bold"
                 >
-                  Terapkan Harga Barang
+                  Terapkan Nilai Paket
                 </button>
               </div>
             </div>
@@ -2069,22 +2336,22 @@ function AddOrEditB2bModal({
           <input
             value={interestedProduct}
             onChange={(e) => setInterestedProduct(e.target.value)}
-            placeholder="Produk IKEA yang Diminati"
+            placeholder="Paket Layanan Konsultansi yang Diminati"
             className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
           />
           <input
             value={estimatedValueText}
             onChange={(e) => setEstimatedValueText(e.target.value.replace(/\D/g, ''))}
-            placeholder="Harga Barang / Estimasi Nilai Kerja Sama (IDR), misal: 35000000"
+            placeholder="Estimasi Nilai Kontrak / Kerja Sama (IDR), misal: 185000000"
             className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} font-mono`}
           />
 
-          {/* Manual B2B Discount Section inside Add/Edit Company */}
+          {/* Manual Discount Section inside Add/Edit Company */}
           <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
             <div className="flex items-center justify-between">
               <p className="text-[11px] font-bold flex items-center gap-1">
                 <BadgePercent className={`w-3.5 h-3.5 ${t.primary}`} />
-                Diskon Manual B2B (Langsung Terhitung)
+                Diskon Manual (Langsung Terhitung)
               </p>
               {(discountPercent > 0 || fixedDiscountValue > 0) && (
                 <button
@@ -2093,7 +2360,7 @@ function AddOrEditB2bModal({
                     setDiscountPercent(0);
                     setDiscountFixedText('');
                   }}
-                  className="text-[10px] font-semibold text-red-400 flex items-center gap-1"
+                  className="text-[10px] font-semibold text-red-700 dark:text-red-400 flex items-center gap-1"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset
@@ -2108,7 +2375,7 @@ function AddOrEditB2bModal({
                   onClick={() => setDiscountPercent(pct)}
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                     discountPercent === pct
-                      ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                      ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                       : `${t.border} ${t.inputBg}`
                   }`}
                 >
@@ -2135,7 +2402,7 @@ function AddOrEditB2bModal({
                 <input
                   value={discountFixedText}
                   onChange={(e) => setDiscountFixedText(e.target.value.replace(/\D/g, ''))}
-                  placeholder="cth: 1500000"
+                  placeholder="cth: 15000000"
                   className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg} font-mono`}
                 />
               </div>
@@ -2154,18 +2421,18 @@ function AddOrEditB2bModal({
                 className={`px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg} text-[11px]`}
               />
             </div>
-            <div className="pt-1.5 border-t border-white/10 space-y-0.5 text-[11px]">
+            <div className="pt-1.5 border-t border-black/10 dark:border-white/10 space-y-0.5 text-[11px]">
               <div className="flex justify-between">
                 <span className={t.textSec}>Nilai Bruto</span>
                 <span className="font-mono">{formatIdr(liveDiscountBreakdown.gross)}</span>
               </div>
-              <div className="flex justify-between text-amber-400">
+              <div className="flex justify-between text-amber-700 dark:text-amber-400">
                 <span>Potongan Diskon</span>
                 <span className="font-mono">- {formatIdr(liveDiscountBreakdown.totalCut)}</span>
               </div>
               <div className="flex justify-between text-xs font-extrabold">
                 <span>Harga Akhir Otomatis</span>
-                <span className="font-mono text-emerald-400">
+                <span className="font-mono text-emerald-700 dark:text-emerald-400">
                   {formatIdr(liveDiscountBreakdown.net)}
                 </span>
               </div>
@@ -2175,7 +2442,7 @@ function AddOrEditB2bModal({
           <input
             value={cooperationNotes}
             onChange={(e) => setCooperationNotes(e.target.value)}
-            placeholder="Catatan Kerja Sama / Pengiriman"
+            placeholder="Catatan Kerja Sama / Ruang Lingkup Proyek"
             className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg}`}
           />
 
@@ -2188,7 +2455,7 @@ function AddOrEditB2bModal({
                   onClick={() => setProspectStatus(st)}
                   className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
                     prospectStatus === st
-                      ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                      ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                       : `${t.border} ${t.surfaceVar}`
                   }`}
                 >
@@ -2218,9 +2485,9 @@ function AddOrEditB2bModal({
           <button
             type="button"
             onClick={handleSave}
-            className="flex-1 py-2.5 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold shadow-sm"
+            className="flex-1 py-2.5 rounded-xl bg-[#9A6B3F] hover:bg-[#825730] text-[#FAF8F4] text-xs font-extrabold shadow-sm"
           >
-            {isCreate ? 'Simpan Klien B2B' : 'Simpan Perubahan'}
+            {isCreate ? 'Simpan Klien' : 'Simpan Perubahan'}
           </button>
         </div>
       </div>
@@ -2236,6 +2503,8 @@ function B2bDetailModal({
   currentStaffId,
   initialOpenDiscount = false,
   initialOpenOrder = false,
+  onDbUpdated,
+  onShowToast,
   onClose,
   onEdit,
   onUpdateStatus,
@@ -2257,6 +2526,8 @@ function B2bDetailModal({
   currentStaffId: string;
   initialOpenDiscount?: boolean;
   initialOpenOrder?: boolean;
+  onDbUpdated?: (nextDb: MagnumCrmDatabase) => void;
+  onShowToast: (msg: string) => void;
   onClose: () => void;
   onEdit: () => void;
   onUpdateStatus: (status: B2bProspectStatus) => void;
@@ -2304,7 +2575,7 @@ function B2bDetailModal({
   );
   const [ordDate, setOrdDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [ordPayStatus, setOrdPayStatus] = useState<
-    'Lunas' | 'Termin B2B' | 'Menunggu Pembayaran'
+    'Lunas' | 'Termin' | 'Termin B2B' | 'Menunggu Pembayaran'
   >('Lunas');
   const [ordNotes, setOrdNotes] = useState<string>('');
 
@@ -2313,15 +2584,25 @@ function B2bDetailModal({
     String(company.estimatedValueIdr || '')
   );
   const [prodIdForBase, setProdIdForBase] = useState<number>(products[0]?.id || 1);
-  const [prodQtyForBase, setProdQtyForBase] = useState<number>(10);
+  const [prodQtyForBase, setProdQtyForBase] = useState<number>(1);
   const [discPct, setDiscPct] = useState<number>(company.discountPercent || 10);
   const [discFixedText, setDiscFixedText] = useState<string>(
     company.discountFixedIdr ? String(company.discountFixedIdr) : ''
   );
-  const [discCode, setDiscCode] = useState<string>(company.discountCode || 'IKEA-B2B-MANUAL');
+  const [discCode, setDiscCode] = useState<string>(company.discountCode || 'RRP-MANUAL');
   const [discNote, setDiscNote] = useState<string>(
-    company.discountNote || 'Diskon manual B2B dari profil perusahaan'
+    company.discountNote || 'Diskon manual dari profil perusahaan'
   );
+
+  const [showSourceOverride, setShowSourceOverride] = useState(false);
+  const [editSourceVal, setEditSourceVal] = useState<CustomerSource>(
+    company.customerSource || inferCustomerSourceFromLeadSource(company.leadSource)
+  );
+  const [editFirstTouch, setEditFirstTouch] = useState(company.firstTouchAttribution || '');
+  const [editLastTouch, setEditLastTouch] = useState(company.lastTouchAttribution || '');
+  const [editCampaign, setEditCampaign] = useState(company.campaignName || '');
+  const [editSourceReason, setEditSourceReason] = useState('');
+  const [sourceSaving, setSourceSaving] = useState(false);
 
   const discounted = hasCompanyDiscount(company);
   const netValue = getCompanyNetValue(company);
@@ -2348,16 +2629,16 @@ function B2bDetailModal({
   const companyOrders = useMemo(() => company.orders || [], [company.orders]);
 
   return (
-    <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3">
       <div
-        className={`w-full max-w-md max-h-[86dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
+        className={`w-full max-w-lg max-h-[88dvh] rounded-2xl border ${t.border} ${t.surface} flex flex-col overflow-hidden shadow-2xl`}
       >
         <div className={`px-4 py-3 border-b ${t.border} flex items-center justify-between gap-2 shrink-0`}>
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/10 shrink-0"
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
               title="Kembali"
               aria-label="Kembali"
             >
@@ -2366,17 +2647,17 @@ function B2bDetailModal({
             <div className="min-w-0 pr-1">
               <h3 className="text-sm font-bold truncate">{company.ptName}</h3>
               <p className={`text-[10px] ${t.primary}`}>
-                {company.isCustomer ? 'B2B Customer Resmi' : `Prospect • ${company.prospectStatus}`}
+                {company.isCustomer ? 'Klien Resmi' : `Prospek • ${company.prospectStatus}`}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button onClick={onEdit} className="p-1.5 rounded-lg hover:bg-white/10" title="Edit">
+            <button onClick={onEdit} className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10" title="Edit">
               <Edit3 className="w-4 h-4" />
             </button>
             <button
               onClick={onToggleArchive}
-              className="p-1.5 rounded-lg hover:bg-white/10"
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
               title={company.isArchived ? 'Pulihkan' : 'Arsipkan'}
             >
               <Archive className="w-4 h-4" />
@@ -2384,7 +2665,7 @@ function B2bDetailModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/10"
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
               title="Kembali / Tutup"
               aria-label="Kembali / Tutup"
             >
@@ -2399,19 +2680,39 @@ function B2bDetailModal({
               <strong>Industri:</strong> {company.industry}
             </p>
             <p>
-              <strong>Kota:</strong> {company.city}, {company.country}
+              <strong>Kota &amp; Provinsi:</strong> {company.city},{' '}
+              {company.province || inferProvinceFromCity(company.city)}, {company.country}
             </p>
+            <p>
+              <strong>Sumber Customer:</strong>{' '}
+              <span className={`font-bold ${t.primary}`}>
+                {company.customerSource || inferCustomerSourceFromLeadSource(company.leadSource)}
+              </span>
+              {company.campaignName ? ` · Kampanye: ${company.campaignName}` : ''}
+            </p>
+            {(company.firstTouchAttribution || company.lastTouchAttribution) && (
+              <p className={`text-[11px] ${t.textSec}`}>
+                <strong>Atribusi:</strong> First: {company.firstTouchAttribution || '-'} · Last:{' '}
+                {company.lastTouchAttribution || '-'}
+              </p>
+            )}
+            {company.utmParams && (company.utmParams.utm_source || company.utmParams.utm_campaign) && (
+              <p className={`text-[10.5px] font-mono ${t.textSec}`}>
+                UTM: {company.utmParams.utm_source || '-'} / {company.utmParams.utm_medium || '-'} /{' '}
+                {company.utmParams.utm_campaign || '-'}
+              </p>
+            )}
             <p>
               <strong>Telepon / Email:</strong> {company.companyPhone} • {company.companyEmail}
             </p>
             <p>
-              <strong>Harga / Estimasi Nilai:</strong>{' '}
+              <strong>Nilai Estimasi Kontrak:</strong>{' '}
               {discounted ? (
                 <span>
                   <span className={`font-mono line-through mr-1.5 ${t.textSec}`}>
                     {formatIdr(company.estimatedValueIdr)}
                   </span>
-                  <span className="font-mono font-bold text-emerald-400">
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
                     Net {formatIdr(netValue)}
                   </span>
                 </span>
@@ -2422,7 +2723,7 @@ function B2bDetailModal({
               )}
             </p>
             {discounted && (
-              <p className="text-[11px] text-emerald-400 font-semibold">
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
                 Diskon Aktif: {company.discountCode || 'MANUAL'} (
                 {company.discountPercent ? `${company.discountPercent}%` : ''}
                 {company.discountFixedIdr ? ` + ${formatIdr(company.discountFixedIdr)}` : ''})
@@ -2430,11 +2731,11 @@ function B2bDetailModal({
               </p>
             )}
             {company.isCustomer && (
-              <div className="pt-1.5 mt-1.5 border-t border-white/10 space-y-1">
+              <div className="pt-1.5 mt-1.5 border-t border-black/10 dark:border-white/10 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px]">
                     <strong>Tanggal Persetujuan Klien:</strong>{' '}
-                    <span className="text-emerald-400 font-semibold">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                       {company.approvedAt || company.convertedAt || '-'}
                     </span>
                     {company.convertedBy ? ` • oleh ${company.convertedBy}` : ''}
@@ -2466,12 +2767,112 @@ function B2bDetailModal({
                         });
                         setEditingApproveDate(false);
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-[#FFDB00] text-[#111111] text-[10px] font-bold"
+                      className="px-2.5 py-1 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] text-[10px] font-bold"
                     >
                       Simpan
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Sumber Customer Audit & Admin Correction */}
+          <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2`}>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-bold text-xs">Pelacakan &amp; Riwayat Sumber Customer</p>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowSourceOverride((v) => !v)}
+                  className={`text-[10.5px] font-bold ${t.primary}`}
+                >
+                  {showSourceOverride ? 'Tutup Koreksi' : 'Koreksi Sumber (Admin)'}
+                </button>
+              )}
+            </div>
+            {isAdmin && showSourceOverride && (
+              <div className={`p-2.5 rounded-xl border ${t.border} ${t.surface} space-y-2`}>
+                <select
+                  value={editSourceVal}
+                  onChange={(e) => setEditSourceVal(e.target.value as CustomerSource)}
+                  className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
+                >
+                  {CUSTOMER_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    value={editFirstTouch}
+                    onChange={(e) => setEditFirstTouch(e.target.value)}
+                    placeholder="First touch"
+                    className={`px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
+                  />
+                  <input
+                    value={editLastTouch}
+                    onChange={(e) => setEditLastTouch(e.target.value)}
+                    placeholder="Last touch"
+                    className={`px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
+                  />
+                </div>
+                <input
+                  value={editCampaign}
+                  onChange={(e) => setEditCampaign(e.target.value)}
+                  placeholder="Nama kampanye"
+                  className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
+                />
+                <input
+                  value={editSourceReason}
+                  onChange={(e) => setEditSourceReason(e.target.value)}
+                  placeholder="Alasan koreksi sumber (audit log)"
+                  className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
+                />
+                <button
+                  type="button"
+                  disabled={sourceSaving}
+                  onClick={async () => {
+                    setSourceSaving(true);
+                    try {
+                      const res = await apiClient.updateCompanySource(company.id, {
+                        customerSource: editSourceVal,
+                        firstTouchAttribution: editFirstTouch,
+                        lastTouchAttribution: editLastTouch,
+                        campaignName: editCampaign,
+                        reason: editSourceReason || 'Koreksi input sumber oleh Admin',
+                      });
+                      onDbUpdated?.(res.db);
+                      setShowSourceOverride(false);
+                      setEditSourceReason('');
+                      onShowToast(`Sumber ${company.ptName} diperbarui ke ${editSourceVal}.`);
+                    } catch (err) {
+                      onShowToast(
+                        err instanceof Error ? err.message : 'Gagal memperbarui sumber customer.'
+                      );
+                    } finally {
+                      setSourceSaving(false);
+                    }
+                  }}
+                  className="w-full py-1.5 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] font-bold disabled:opacity-50"
+                >
+                  {sourceSaving ? 'Menyimpan...' : 'Simpan Koreksi Sumber'}
+                </button>
+              </div>
+            )}
+            {(company.sourceHistory || []).length === 0 ? (
+              <p className={`text-[10.5px] ${t.textSec}`}>
+                Belum ada riwayat perubahan sumber customer.
+              </p>
+            ) : (
+              <div className="space-y-1">
+                {(company.sourceHistory || []).slice(0, 4).map((h) => (
+                  <p key={h.id} className={`text-[10px] ${t.textSec}`}>
+                    {h.editedAt} · {h.previousSource} → <strong>{h.nextSource}</strong> ({h.reason} ·{' '}
+                    {h.editedBy})
+                  </p>
+                ))}
               </div>
             )}
           </div>
@@ -2488,7 +2889,7 @@ function B2bDetailModal({
                   <button
                     type="button"
                     onClick={onClearDiscount}
-                    className="px-2 py-1 rounded-lg border border-red-500/40 text-[10px] font-bold text-red-400"
+                    className="px-2 py-1 rounded-lg border border-red-500/40 text-[10px] font-bold text-red-700 dark:text-red-400"
                   >
                     Hapus
                   </button>
@@ -2496,7 +2897,7 @@ function B2bDetailModal({
                 <button
                   type="button"
                   onClick={() => setShowDiscountForm((v) => !v)}
-                  className="px-3 py-1 rounded-lg bg-[#FFDB00] text-[#111111] text-[11px] font-extrabold shadow-sm"
+                  className="px-3 py-1 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] text-[11px] font-extrabold shadow-sm"
                 >
                   {showDiscountForm
                     ? 'Tutup'
@@ -2511,12 +2912,12 @@ function B2bDetailModal({
               <div className={`p-2.5 rounded-xl border ${t.border} ${t.surface} space-y-2`}>
                 <div className="space-y-1">
                   <label className={`text-[10px] font-semibold ${t.textSec}`}>
-                    Harga Barang / Nilai Deal Dasar (IDR)
+                    Nilai Kontrak / Deal Dasar (IDR)
                   </label>
                   <input
                     value={baseValueText}
                     onChange={(e) => setBaseValueText(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Harga dasar (IDR)"
+                    placeholder="Nilai dasar (IDR)"
                     className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg} font-mono`}
                   />
                 </div>
@@ -2524,7 +2925,7 @@ function B2bDetailModal({
                 {selectedBaseProd && (
                   <div className={`p-2 rounded-lg border ${t.border} ${t.surfaceVar} space-y-1.5`}>
                     <p className={`text-[10px] font-semibold ${t.textSec}`}>
-                      Atau hitung cepat dari Harga Barang IKEA:
+                      Atau hitung cepat dari Paket Layanan Konsultansi:
                     </p>
                     <div className="grid grid-cols-3 gap-1.5">
                       <select
@@ -2556,9 +2957,9 @@ function B2bDetailModal({
                           Math.max(1, prodQtyForBase) * getEffectivePrice(selectedBaseProd);
                         setBaseValueText(String(total));
                       }}
-                      className="w-full py-1 rounded-lg bg-[#0058A3] text-white text-[10px] font-bold"
+                      className="w-full py-1 rounded-lg bg-[#2B2620] text-[#FAF8F4] text-[10px] font-bold"
                     >
-                      Pakai Total Barang ({formatIdr(Math.max(1, prodQtyForBase) * getEffectivePrice(selectedBaseProd))})
+                      Pakai Nilai Paket ({formatIdr(Math.max(1, prodQtyForBase) * getEffectivePrice(selectedBaseProd))})
                     </button>
                   </div>
                 )}
@@ -2571,7 +2972,7 @@ function B2bDetailModal({
                       onClick={() => setDiscPct(pct)}
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                         discPct === pct
-                          ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                          ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                           : `${t.border} ${t.surfaceVar}`
                       }`}
                     >
@@ -2624,11 +3025,11 @@ function B2bDetailModal({
                     <span className={t.textSec}>Nilai Bruto</span>
                     <span className="font-mono">{formatIdr(preview.gross)}</span>
                   </div>
-                  <div className="flex justify-between text-amber-400">
+                  <div className="flex justify-between text-amber-700 dark:text-amber-400">
                     <span>Potongan</span>
                     <span className="font-mono">- {formatIdr(preview.totalCut)}</span>
                   </div>
-                  <div className="flex justify-between font-extrabold text-emerald-400">
+                  <div className="flex justify-between font-extrabold text-emerald-700 dark:text-emerald-400">
                     <span>Harga Akhir Otomatis</span>
                     <span className="font-mono">{formatIdr(preview.net)}</span>
                   </div>
@@ -2644,13 +3045,13 @@ function B2bDetailModal({
                     onApplyDiscount({
                       discountPercent: discPct,
                       discountFixedIdr: fixedNum,
-                      discountCode: discCode.trim() || 'IKEA-B2B-MANUAL',
-                      discountNote: discNote.trim() || 'Diskon manual B2B dari profil perusahaan',
+                      discountCode: discCode.trim() || 'RRP-MANUAL',
+                      discountNote: discNote.trim() || 'Diskon manual dari profil perusahaan',
                       discountedValueIdr: preview.net,
                     });
                     setShowDiscountForm(false);
                   }}
-                  className="w-full py-2 rounded-lg bg-[#FFDB00] text-[#111111] font-extrabold shadow-sm"
+                  className="w-full py-2 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] font-extrabold shadow-sm"
                 >
                   Terapkan Diskon Manual Sekarang
                 </button>
@@ -2668,7 +3069,7 @@ function B2bDetailModal({
                     onClick={() => onUpdateStatus(st)}
                     className={`px-2 py-1 rounded-full text-[10px] font-semibold border ${
                       company.prospectStatus === st
-                        ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                        ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                         : `${t.border} ${t.surface}`
                     }`}
                   >
@@ -2677,7 +3078,7 @@ function B2bDetailModal({
                 ))}
               </div>
 
-              <div className="pt-2 border-t border-white/10 space-y-1.5">
+              <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-1.5">
                 <label className={`text-[10px] font-bold flex items-center gap-1 ${t.primary}`}>
                   <Calendar className="w-3.5 h-3.5" />
                   Tanggal Persetujuan Menjadi Klien Resmi *
@@ -2693,36 +3094,36 @@ function B2bDetailModal({
                   className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-md"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  Jadikan Customer B2B Resmi
+                  Jadikan Klien Resmi
                 </button>
               </div>
             </div>
           )}
 
-          {/* Pembelian Perusahaan (Strict Client-Only Rule + Admin-Only Analytics) */}
+          {/* Kontrak & Mandat Konsultansi Perusahaan */}
           <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceVar} space-y-2.5`}>
             <div className="flex items-center justify-between gap-2">
               <p className="font-bold flex items-center gap-1.5">
                 <ShoppingBag className={`w-4 h-4 ${t.primary}`} />
-                Data Pembelian Perusahaan
+                Data Kontrak &amp; Mandat Konsultansi
               </p>
               {company.isCustomer && (
                 <button
                   type="button"
                   onClick={() => setShowOrderForm((v) => !v)}
-                  className="px-3 py-1 rounded-lg bg-[#0058A3] text-white text-[11px] font-extrabold shadow-sm"
+                  className="px-3 py-1 rounded-lg bg-[#2B2620] text-[#FAF8F4] text-[11px] font-extrabold shadow-sm"
                 >
-                  {showOrderForm ? 'Tutup Form' : '+ Input Pembelian'}
+                  {showOrderForm ? 'Tutup Form' : '+ Input Kontrak'}
                 </button>
               )}
             </div>
 
             {!company.isCustomer ? (
-              <div className="p-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 flex items-start gap-2 text-[11px]">
-                <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="p-2.5 rounded-lg border border-amber-600/35 bg-amber-500/10 flex items-start gap-2 text-[11px]">
+                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                 <p className={t.textSec}>
-                  Belum Menjadi Klien Resmi. Data pembelian perusahaan tidak boleh ditambahkan
-                  sebelum disetujui menjadi Customer B2B Resmi dengan Tanggal Persetujuan.
+                  Belum Menjadi Klien Resmi. Data kontrak konsultansi tidak boleh ditambahkan
+                  sebelum disetujui menjadi Klien Resmi dengan Tanggal Persetujuan.
                 </p>
               </div>
             ) : (
@@ -2730,7 +3131,7 @@ function B2bDetailModal({
                 {showOrderForm && (
                   <div className={`p-2.5 rounded-xl border ${t.border} ${t.surface} space-y-2`}>
                     <p className={`text-[10px] font-bold uppercase tracking-wider ${t.primary}`}>
-                      Input Pembelian ke Klien Resmi ({company.ptName})
+                      Input Kontrak ke Klien Resmi ({company.ptName})
                     </p>
                     {selectedOrdProd && (
                       <div className="grid grid-cols-3 gap-1.5">
@@ -2764,7 +3165,7 @@ function B2bDetailModal({
                               setOrdGrossText(String(nextQty * getEffectivePrice(selectedOrdProd)));
                             }
                           }}
-                          placeholder="Qty"
+                          placeholder="Fase"
                           className={`px-2 py-1.5 rounded-lg border ${t.border} ${t.inputBg} text-[11px] font-mono`}
                         />
                       </div>
@@ -2772,7 +3173,7 @@ function B2bDetailModal({
 
                     <div className="grid grid-cols-2 gap-1.5">
                       <label className="space-y-0.5">
-                        <span className={`text-[10px] ${t.textSec}`}>Harga Bruto (IDR)</span>
+                        <span className={`text-[10px] ${t.textSec}`}>Nilai Bruto (IDR)</span>
                         <input
                           value={ordGrossText}
                           onChange={(e) => setOrdGrossText(e.target.value.replace(/\D/g, ''))}
@@ -2780,7 +3181,7 @@ function B2bDetailModal({
                         />
                       </label>
                       <label className="space-y-0.5">
-                        <span className={`text-[10px] ${t.textSec}`}>Tanggal Pesan</span>
+                        <span className={`text-[10px] ${t.textSec}`}>Tanggal Kontrak</span>
                         <input
                           type="date"
                           value={ordDate}
@@ -2816,14 +3217,14 @@ function B2bDetailModal({
                     </div>
 
                     <div className="grid grid-cols-3 gap-1">
-                      {(['Lunas', 'Termin B2B', 'Menunggu Pembayaran'] as const).map((st) => (
+                      {(['Lunas', 'Termin', 'Menunggu Pembayaran'] as const).map((st) => (
                         <button
                           key={st}
                           type="button"
                           onClick={() => setOrdPayStatus(st)}
                           className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border ${
                             ordPayStatus === st
-                              ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                              ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                               : `${t.border} ${t.surfaceVar}`
                           }`}
                         >
@@ -2835,13 +3236,13 @@ function B2bDetailModal({
                     <input
                       value={ordNotes}
                       onChange={(e) => setOrdNotes(e.target.value)}
-                      placeholder="Catatan PO / pengiriman proyek (opsional)"
+                      placeholder="Catatan SPK / ruang lingkup proyek (opsional)"
                       className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
                     />
 
                     <div className={`p-2 rounded-lg border ${t.border} ${t.surfaceVar} text-[11px]`}>
-                      <div className="flex justify-between font-extrabold text-emerald-400">
-                        <span>Total Net Pembelian</span>
+                      <div className="flex justify-between font-extrabold text-emerald-700 dark:text-emerald-400">
+                        <span>Total Net Kontrak</span>
                         <span className="font-mono">{formatIdr(ordBreakdown.net)}</span>
                       </div>
                     </div>
@@ -2868,7 +3269,7 @@ function B2bDetailModal({
                       }}
                       className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold"
                     >
-                      Simpan Pembelian ke Klien Ini
+                      Simpan Kontrak ke Klien Ini
                     </button>
                   </div>
                 )}
@@ -2877,16 +3278,16 @@ function B2bDetailModal({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className={t.textSec}>
-                        Frekuensi Pesanan: <strong className={t.primary}>{companyOrders.length}x</strong>
+                        Frekuensi Kontrak: <strong className={t.primary}>{companyOrders.length}x</strong>
                       </span>
-                      <span className="font-mono font-bold text-emerald-400">
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
                         Total Net:{' '}
                         {formatIdr(companyOrders.reduce((s, o) => s + o.netAmountIdr, 0))}
                       </span>
                     </div>
                     {companyOrders.length === 0 ? (
                       <p className={`text-[11px] ${t.textSec}`}>
-                        Belum ada pesanan tercatat untuk klien ini.
+                        Belum ada kontrak tercatat untuk klien ini.
                       </p>
                     ) : (
                       companyOrders.map((ord) => (
@@ -2898,7 +3299,7 @@ function B2bDetailModal({
                             <span className={`font-mono font-bold ${t.primary}`}>
                               {ord.orderNumber}
                             </span>
-                            <span className="text-[10px] font-semibold text-emerald-400">
+                            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                               {ord.paymentStatus}
                             </span>
                           </div>
@@ -2909,7 +3310,7 @@ function B2bDetailModal({
                             <span>
                               {formatIsoDateDisplay(ord.orderDate)} • oleh {ord.createdBy}
                             </span>
-                            <span className="font-mono font-bold text-emerald-400">
+                            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
                               {formatIdr(ord.netAmountIdr)}
                             </span>
                           </div>
@@ -2919,11 +3320,11 @@ function B2bDetailModal({
                   </div>
                 ) : (
                   <div className={`p-2 rounded-lg border ${t.border} ${t.surface} flex items-start gap-2 text-[10.5px]`}>
-                    <Lock className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
+                    <Lock className="w-3.5 h-3.5 text-[#9A6B3F] dark:text-[#C59B6D] shrink-0 mt-0.5" />
                     <p className={t.textSec}>
-                      Anda dapat menginput pembelian baru ke Klien Resmi ini. Rekap jumlah pesanan
-                      (&ldquo;sudah pesan berapa kali&rdquo;), total nilai kontrak, &amp; grafik
-                      pembelian perusahaan hanya dapat dilihat oleh <strong>Admin (@admin)</strong>.
+                      Anda dapat menginput kontrak baru ke Klien Resmi ini. Rekap frekuensi kontrak,
+                      total nilai portofolio, &amp; grafik pembelian perusahaan hanya dapat dilihat oleh{' '}
+                      <strong>Admin (@admin)</strong>.
                     </p>
                   </div>
                 )}
@@ -2931,15 +3332,15 @@ function B2bDetailModal({
             )}
           </div>
 
-          {/* PIC Section */}
-          <div className="pt-2 border-t border-neutral-700/40 space-y-2">
+          {/* Kontak Section */}
+          <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
             <div className="flex items-center justify-between">
-              <p className="font-bold">Daftar PIC ({company.pics.length})</p>
+              <p className="font-bold">Daftar Kontak ({company.pics.length})</p>
               <button
                 onClick={() => setShowPicForm((v) => !v)}
                 className={`text-[11px] font-bold ${t.primary}`}
               >
-                + Tambah PIC
+                + Tambah Kontak
               </button>
             </div>
 
@@ -2948,7 +3349,7 @@ function B2bDetailModal({
                 <input
                   value={picName}
                   onChange={(e) => setPicName(e.target.value)}
-                  placeholder="Nama Lengkap PIC *"
+                  placeholder="Nama Lengkap Kontak *"
                   className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
                 />
                 <div className="grid grid-cols-2 gap-1.5">
@@ -2968,7 +3369,7 @@ function B2bDetailModal({
                 <input
                   value={picEmail}
                   onChange={(e) => setPicEmail(e.target.value)}
-                  placeholder="Email PIC"
+                  placeholder="Email Kontak"
                   className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.inputBg}`}
                 />
                 <button
@@ -2989,9 +3390,9 @@ function B2bDetailModal({
                     setPicEmail('');
                     setShowPicForm(false);
                   }}
-                  className="w-full py-1.5 rounded-lg bg-[#FFDB00] text-[#111111] font-bold"
+                  className="w-full py-1.5 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] font-bold"
                 >
-                  Simpan PIC
+                  Simpan Kontak
                 </button>
               </div>
             )}
@@ -3010,7 +3411,7 @@ function B2bDetailModal({
                   </p>
                 </div>
                 {company.pics.length > 1 && (
-                  <button onClick={() => onDeletePic(pic.id)} className="text-red-400 p-1">
+                  <button onClick={() => onDeletePic(pic.id)} className="text-red-600 dark:text-red-400 p-1">
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
@@ -3019,7 +3420,7 @@ function B2bDetailModal({
           </div>
 
           {/* Activities & Follow-ups */}
-          <div className="pt-2 border-t border-neutral-700/40 space-y-2">
+          <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
             <div className="flex items-center justify-between">
               <p className="font-bold">Aktivitas & Follow-up ({company.activities.length})</p>
               <button
@@ -3039,7 +3440,7 @@ function B2bDetailModal({
                       onClick={() => setActChannel(ch)}
                       className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
                         actChannel === ch
-                          ? 'bg-[#FFDB00] text-[#111111] border-[#FFDB00]'
+                          ? 'bg-[#9A6B3F] text-[#FAF8F4] border-[#9A6B3F]'
                           : `${t.border} ${t.inputBg}`
                       }`}
                     >
@@ -3074,7 +3475,7 @@ function B2bDetailModal({
                     setActSummary('');
                     setShowActForm(false);
                   }}
-                  className="w-full py-1.5 rounded-lg bg-[#FFDB00] text-[#111111] font-bold"
+                  className="w-full py-1.5 rounded-lg bg-[#9A6B3F] text-[#FAF8F4] font-bold"
                 >
                   Simpan Follow-up
                 </button>
@@ -3087,7 +3488,7 @@ function B2bDetailModal({
                   type="checkbox"
                   checked={act.isFollowUpDone}
                   onChange={(e) => onToggleFollowUp(act.id, e.target.checked)}
-                  className="mt-0.5 accent-[#0058A3]"
+                  className="mt-0.5 accent-[#9A6B3F]"
                 />
                 <div className="min-w-0 flex-1">
                   <p className={`font-semibold ${act.isFollowUpDone ? 'line-through opacity-60' : ''}`}>
@@ -3114,7 +3515,7 @@ function B2bDetailModal({
           <button
             type="button"
             onClick={onEdit}
-            className="flex-1 py-2 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1.5"
+            className="flex-1 py-2 rounded-xl bg-[#9A6B3F] text-[#FAF8F4] text-xs font-extrabold flex items-center justify-center gap-1.5"
           >
             <Edit3 className="w-3.5 h-3.5" />
             Edit Perusahaan

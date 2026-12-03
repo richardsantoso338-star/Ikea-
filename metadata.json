@@ -1,6 +1,6 @@
 {
-  "name": "Magnum Store SimpleCRM - Kotlin & Jetpack Compose Codebase",
-  "description": "Complete Android Kotlin and Jetpack Compose codebase viewer, simulator, and documentation hub for Magnum Store SimpleCRM.",
+  "name": "Ruangrupa Properti - B2B Property Consultancy CRM",
+  "description": "Platform CRM konsultansi properti, manajemen prospek, klien resmi, jadwal tim, dan analitik performa Ruangrupa Properti.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -53,13 +53,15 @@ export interface ServerStoreOrder {
   city: string;
   notes: string;
   paymentMethod: string;
-  paymentStatus: 'Menunggu Pembayaran' | 'Lunas' | 'Dibatalkan';
-  orderStatus: 'Diproses' | 'Dikemas Gudang IKEA' | 'Dalam Pengiriman' | 'Terkirim' | 'Dibatalkan';
+  paymentStatus: 'Lunas' | 'Termin' | 'Termin B2B' | 'Menunggu Pembayaran' | 'Dibatalkan';
+  orderStatus: string;
   totalAmount: number;
-  items: ServerOrderItemLine[];
+  items: OrderItemLineAlias[];
   createdAt: string;
   createdAtMs?: number;
 }
+
+type OrderItemLineAlias = ServerOrderItemLine;
 
 export interface ServerB2bPic {
   id: number;
@@ -85,6 +87,41 @@ export interface ServerB2bActivity {
   createdAtMs?: number;
 }
 
+export const SERVER_CUSTOMER_SOURCES = [
+  'Instagram',
+  'TikTok',
+  'Facebook',
+  'Google',
+  'WhatsApp',
+  'Marketplace',
+  'Rekomendasi Teman/Keluarga',
+  'Datang Langsung ke Toko',
+  'Lainnya',
+  'Belum Diketahui',
+] as const;
+
+export type ServerCustomerSource = (typeof SERVER_CUSTOMER_SOURCES)[number];
+
+export interface ServerUtmParams {
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  utm_term?: string;
+  landingPath?: string;
+  capturedAtMs?: number;
+}
+
+export interface ServerCustomerSourceHistoryEntry {
+  id: number;
+  previousSource: string;
+  nextSource: string;
+  reason: string;
+  editedBy: string;
+  editedAt: string;
+  editedAtMs: number;
+}
+
 export interface ServerB2bCompanyOrder {
   id: number;
   orderNumber: string;
@@ -95,10 +132,12 @@ export interface ServerB2bCompanyOrder {
   discountPercent: number;
   discountFixedIdr: number;
   netAmountIdr: number;
-  paymentStatus: 'Lunas' | 'Termin B2B' | 'Menunggu Pembayaran';
+  paymentStatus: 'Lunas' | 'Termin' | 'Termin B2B' | 'Menunggu Pembayaran' | 'Dibatalkan';
   orderDate: string;
   orderDateMs: number;
   notes: string;
+  couponCode?: string;
+  rewardTitle?: string;
   createdBy: string;
   createdAt: string;
 }
@@ -110,6 +149,7 @@ export interface ServerB2bCompany {
   industry: string;
   address: string;
   city: string;
+  province?: string;
   country: string;
   website: string;
   companyPhone: string;
@@ -117,6 +157,15 @@ export interface ServerB2bCompany {
   npwp: string;
   companySize: string;
   leadSource: string;
+  customerSource?: ServerCustomerSource;
+  firstTouchAttribution?: string;
+  lastTouchAttribution?: string;
+  campaignName?: string;
+  utmParams?: ServerUtmParams;
+  sourceHistory?: ServerCustomerSourceHistoryEntry[];
+  approvedGoldDiscount15?: boolean;
+  approvedGoldDiscountBy?: string;
+  approvedGoldDiscountAt?: string;
   interestedProduct: string;
   businessNeeds: string;
   estimatedValueIdr: number;
@@ -160,95 +209,6 @@ export interface ServerB2bDiscountOffer {
   notes?: string;
   isActive: boolean;
   createdBy: string;
-  createdAt: string;
-}
-
-export interface ServerB2cActivity {
-  id: number;
-  type: 'Follow-up' | 'Communication' | 'Note';
-  channel: string;
-  title: string;
-  description: string;
-  followUpDate?: string;
-  isFollowUpDone: boolean;
-  createdBy: string;
-  createdAt: string;
-  createdAtMs?: number;
-}
-
-export interface ServerB2cCustomer {
-  id: number;
-  customerCode: string;
-  fullName: string;
-  email: string;
-  phone: string;
-  whatsapp: string;
-  address: string;
-  city: string;
-  category: string;
-  crmStatus: 'Active' | 'Inactive' | 'Blocked';
-  manualLoyaltyTier?: 'Member Baru' | 'Bronze' | 'Silver' | 'Gold' | null;
-  loyaltyHistory: {
-    from: string;
-    to: 'Member Baru' | 'Bronze' | 'Silver' | 'Gold';
-    reason: string;
-    changedBy: string;
-    changedAt: string;
-  }[];
-  internalNotes: string;
-  activities: ServerB2cActivity[];
-  createdAt: string;
-  createdAtMs?: number;
-}
-
-export interface ServerComplaint {
-  id: number;
-  complaintNumber: string;
-  customerId?: number;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  category: string;
-  title: string;
-  description: string;
-  orderNumber?: string;
-  attachmentDataUrl?: string;
-  attachmentName?: string;
-  status: 'Baru' | 'Sedang Diproses' | 'Menunggu Balasan Customer' | 'Selesai' | 'Ditolak';
-  priority: 'Rendah' | 'Sedang' | 'Tinggi' | 'Urgen';
-  assignedTo: string;
-  solution: string;
-  messages: {
-    id: number;
-    senderRole: 'customer' | 'staff' | 'admin';
-    senderName: string;
-    message: string;
-    attachmentDataUrl?: string;
-    createdAt: string;
-  }[];
-  internalNotes: {
-    id: number;
-    authorName: string;
-    authorRole: 'staff' | 'admin';
-    note: string;
-    createdAt: string;
-  }[];
-  createdAt: string;
-  createdAtMs: number;
-  updatedAtMs: number;
-  resolvedAtMs?: number | null;
-  satisfactionRating?: number;
-}
-
-export interface ServerComplaintNotification {
-  id: number;
-  complaintId: number;
-  complaintNumber: string;
-  targetAudience: 'internal' | 'customer';
-  targetCustomerEmail?: string;
-  title: string;
-  message: string;
-  isRead: boolean;
   createdAt: string;
 }
 
@@ -301,19 +261,56 @@ export interface ServerWorkOverdueNotification {
   createdAtMs: number;
 }
 
+export type ServerLoyaltyTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum';
+
+export interface ServerLoyaltyConfig {
+  recencyWeight: number;
+  frequencyWeight: number;
+  monetaryWeight: number;
+  furnitureInactivityCycleDays: number;
+  gold15DiscountEnabledByAdmin: boolean;
+  tierRules: Array<{
+    tier: ServerLoyaltyTier;
+    minScore: number;
+    benefitSummary: string;
+    defaultDiscountPercent: number;
+    requiresAdminApproval: boolean;
+  }>;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface ServerEarlyWarningThresholds {
+  furnitureInactivityDays: number;
+  loyalInactivityDays: number;
+  frequencyDropPct: number;
+  retentionDropPct: number;
+  emailOpenDropPct: number;
+  complaintSpikePct: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface ServerCrmDatabase {
   products: ServerStoreProduct[];
   orders: ServerStoreOrder[];
   b2bCompanies: ServerB2bCompany[];
   b2bDiscounts: ServerB2bDiscountOffer[];
-  b2cCustomers: ServerB2cCustomer[];
-  tickets: unknown[];
-  complaints: ServerComplaint[];
-  complaintCategories: string[];
-  complaintNotifications: ServerComplaintNotification[];
   workSchedules: ServerWorkScheduleItem[];
   workNotifications: ServerWorkOverdueNotification[];
-  stockRandomized1020Applied?: boolean;
+  marketingCosts: Array<Record<string, unknown>>;
+  loyaltyConfig: ServerLoyaltyConfig;
+  couponRedemptions: Array<Record<string, unknown>>;
+  emailCampaigns: Array<Record<string, unknown>>;
+  websitePromos: Array<Record<string, unknown>>;
+  websiteEngagementEvents: Array<Record<string, unknown>>;
+  customerSurveys: Array<Record<string, unknown>>;
+  customerComplaints: Array<Record<string, unknown>>;
+  earlyWarningThresholds: ServerEarlyWarningThresholds;
+  earlyWarningCases: Array<Record<string, unknown>>;
+  stockCuratedWarehouseApplied?: boolean;
+  ruangrupaB2bRebrandApplied?: boolean;
+  authPasscodesNormalizedV2?: boolean;
   users: ServerUserRecord[];
   settings: {
     companyName: string;
@@ -325,323 +322,314 @@ export interface ServerCrmDatabase {
   b2bDraft: unknown;
 }
 
-export function randomStock10To20(): number {
-  return 10 + Math.floor(Math.random() * 11);
+export function inferProvinceFromCity(city?: string): string {
+  const c = (city || '').trim().toLowerCase();
+  if (!c) return 'Belum Diketahui';
+  if (c.includes('jakarta')) return 'DKI Jakarta';
+  if (c.includes('tangerang') || c.includes('serpong') || c.includes('bsd') || c.includes('cilegon') || c.includes('serang')) return 'Banten';
+  if (c.includes('bekasi') || c.includes('bandung') || c.includes('bogor') || c.includes('depok') || c.includes('karawang') || c.includes('cikarang') || c.includes('cirebon')) return 'Jawa Barat';
+  if (c.includes('semarang') || c.includes('solo') || c.includes('surakarta')) return 'Jawa Tengah';
+  if (c.includes('yogyakarta') || c.includes('jogja') || c.includes('sleman')) return 'DI Yogyakarta';
+  if (c.includes('surabaya') || c.includes('malang') || c.includes('sidoarjo')) return 'Jawa Timur';
+  if (c.includes('denpasar') || c.includes('bali') || c.includes('badung') || c.includes('uluwatu') || c.includes('seminyak')) return 'Bali';
+  if (c.includes('medan')) return 'Sumatera Utara';
+  if (c.includes('makassar')) return 'Sulawesi Selatan';
+  if (c.includes('balikpapan') || c.includes('samarinda')) return 'Kalimantan Timur';
+  return 'Lainnya';
+}
+
+export function inferCustomerSourceFromLeadSource(leadSource?: string): ServerCustomerSource {
+  const s = (leadSource || '').trim().toLowerCase();
+  if (!s) return 'Belum Diketahui';
+  if ((SERVER_CUSTOMER_SOURCES as readonly string[]).some((src) => src.toLowerCase() === s)) {
+    return (SERVER_CUSTOMER_SOURCES as readonly string[]).find((src) => src.toLowerCase() === s) as ServerCustomerSource;
+  }
+  if (s.includes('instagram') || s.includes('ig')) return 'Instagram';
+  if (s.includes('tiktok')) return 'TikTok';
+  if (s.includes('facebook') || s.includes('fb')) return 'Facebook';
+  if (s.includes('google') || s.includes('portal') || s.includes('website') || s.includes('seo')) return 'Google';
+  if (s.includes('whatsapp') || s.includes('wa')) return 'WhatsApp';
+  if (s.includes('marketplace') || s.includes('tokopedia') || s.includes('shopee')) return 'Marketplace';
+  if (s.includes('refer') || s.includes('rekomendasi') || s.includes('partner')) return 'Rekomendasi Teman/Keluarga';
+  if (s.includes('showroom') || s.includes('toko') || s.includes('kunjungan') || s.includes('forum') || s.includes('pameran')) return 'Datang Langsung ke Toko';
+  if (s.includes('cold') || s.includes('outreach')) return 'Lainnya';
+  return 'Belum Diketahui';
+}
+
+export function buildDefaultLoyaltyConfig(): ServerLoyaltyConfig {
+  return {
+    recencyWeight: 30,
+    frequencyWeight: 35,
+    monetaryWeight: 35,
+    furnitureInactivityCycleDays: 180,
+    gold15DiscountEnabledByAdmin: false,
+    tierRules: [
+      {
+        tier: 'Bronze',
+        minScore: 0,
+        benefitSummary: 'Akses katalog layanan, jadwal konsultansi standar, dan riwayat pembelian.',
+        defaultDiscountPercent: 0,
+        requiresAdminApproval: true,
+      },
+      {
+        tier: 'Silver',
+        minScore: 40,
+        benefitSummary: 'Prioritas survey lapangan & opsi potongan khusus berdasarkan persetujuan admin.',
+        defaultDiscountPercent: 5,
+        requiresAdminApproval: true,
+      },
+      {
+        tier: 'Gold',
+        minScore: 65,
+        benefitSummary: 'Prioritas konsultansi material + opsi diskon khusus 15% jika ditetapkan & disetujui admin.',
+        defaultDiscountPercent: 15,
+        requiresAdminApproval: true,
+      },
+      {
+        tier: 'Platinum',
+        minScore: 85,
+        benefitSummary: 'Dedicated Senior Consultant, review desain prioritas & negosiasi retainer tahunan.',
+        defaultDiscountPercent: 20,
+        requiresAdminApproval: true,
+      },
+    ],
+  };
+}
+
+export function buildDefaultEarlyWarningThresholds(): ServerEarlyWarningThresholds {
+  return {
+    furnitureInactivityDays: 180,
+    loyalInactivityDays: 120,
+    frequencyDropPct: 30,
+    retentionDropPct: 10,
+    emailOpenDropPct: 25,
+    complaintSpikePct: 25,
+  };
+}
+
+function makeArchitecturalThumbSvg(code: string, subtitle: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="none"><rect width="160" height="120" rx="12" fill="#F6F3EC"/><rect x="8" y="8" width="144" height="104" rx="8" stroke="#DDD4C4" stroke-width="1.5" fill="#FAF8F4"/><path d="M26 76L62 42L98 76" stroke="#9A6B3F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M74 76L104 48L134 76" stroke="#6E685F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="44" y="58" width="36" height="24" rx="2" stroke="#24211D" stroke-width="1.75" fill="#EFEAE0"/><line x1="20" y1="88" x2="140" y2="88" stroke="#C59B6D" stroke-width="2"/><text x="20" y="28" fill="#9A6B3F" font-family="sans-serif" font-size="10" font-weight="700" letter-spacing="1">${code}</text><text x="20" y="103" fill="#6E685F" font-family="sans-serif" font-size="8.5" font-weight="600">${subtitle}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const CURATED_WAREHOUSE_STOCK_BY_ID: Record<number, number> = {
+  1: 12,
+  2: 8,
+  3: 15,
+  4: 10,
+  5: 20,
+  6: 14,
+  7: 11,
+};
+
+export function getCuratedWarehouseStock(productId?: number): number {
+  if (typeof productId === 'number' && CURATED_WAREHOUSE_STOCK_BY_ID[productId]) {
+    return CURATED_WAREHOUSE_STOCK_BY_ID[productId];
+  }
+  const presets = [12, 8, 15, 10, 20, 14, 11];
+  if (typeof productId === 'number' && productId > 0) {
+    return presets[(productId - 1) % presets.length];
+  }
+  return 12;
+}
+
+export function buildRuangrupaPackages(): ServerStoreProduct[] {
+  return [
+    {
+      id: 1,
+      sku: 'RRP-FS-01',
+      modelName: 'FEASIBILITY',
+      officialTitle: 'Studi Kelayakan, Riset Pasar & Valuasi Tapak Komersial',
+      name: 'Studi Kelayakan & Valuasi Komersial',
+      category: 'Advisory & Valuasi',
+      flavor: 'Analisis HBU, proyeksi ROI & studi serapan pasar',
+      description:
+        'Kajian kelayakan finansial dan tata guna lahan komersial untuk proyek gedung perkantoran, ritel, hotel, maupun kawasan campuran sebelum keputusan akuisisi atau pengembangan.',
+      price: 45000000,
+      stock: 12,
+      isFeatured: true,
+      totalSold: 18,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-FS-01', 'FEASIBILITY ADVISORY'),
+    },
+    {
+      id: 2,
+      sku: 'RRP-MP-02',
+      modelName: 'MASTERPLAN',
+      officialTitle: 'Perencanaan Masterplan Kawasan & Zoning Komersial',
+      name: 'Masterplan Kawasan & Zoning Komersial',
+      category: 'Perencanaan Ruang',
+      flavor: 'Konsep tata massa, KDB/KLB & sirkulasi kendaraan',
+      description:
+        'Penyusunan masterplan arsitektural kawasan bisnis, pergudangan terpadu, dan area komersial dengan optimalisasi rasio efisiensi lahan (GFA/NLA) serta kepatuhan tata ruang.',
+      price: 65000000,
+      stock: 8,
+      isFeatured: true,
+      totalSold: 14,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-MP-02', 'MASTERPLAN ZONING'),
+    },
+    {
+      id: 3,
+      sku: 'RRP-OF-03',
+      modelName: 'WORKSPACE',
+      officialTitle: 'Konsultansi Tata Ruang & Fit-Out Kantor Korporat',
+      name: 'Konsultansi & Fit-Out Kantor Korporat',
+      category: 'Interior Komersial',
+      flavor: 'Space planning ergonomis, akustik & material oak-travertine',
+      description:
+        'Perancangan tata letak kantor pusat, ruang direksi, dan zona kolaborasi korporat yang memaksimalkan produktivitas tim serta identitas visual perusahaan.',
+      price: 38500000,
+      stock: 15,
+      isFeatured: true,
+      totalSold: 26,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-OF-03', 'CORPORATE WORKSPACE'),
+    },
+    {
+      id: 4,
+      sku: 'RRP-HL-04',
+      modelName: 'HOSPITALITY',
+      officialTitle: 'Konsep Interior, Material & Lobby Hotel / Resort',
+      name: 'Konsep Interior & Lobby Hotel / Resort',
+      category: 'Hospitality Design',
+      flavor: 'Palet cream, beige, warm grey, oak & travertine premium',
+      description:
+        'Pendampingan desain arsitektur interior hospitality mulai dari lobby lounge, restoran, hingga unit kamar dengan kurasi material alami dan spesifikasi FF&E komersial.',
+      price: 52000000,
+      stock: 10,
+      isFeatured: true,
+      totalSold: 19,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-HL-04', 'HOSPITALITY CONCEPT'),
+    },
+    {
+      id: 5,
+      sku: 'RRP-AM-05',
+      modelName: 'RETAINER',
+      officialTitle: 'Retainer Manajemen Aset, Tenant Mix & Okupansi',
+      name: 'Retainer Manajemen Aset & Okupansi',
+      category: 'Manajemen Aset',
+      flavor: 'Strategi sewa komersial, tenant mix & efisiensi opex gedung',
+      description:
+        'Layanan advisory berkelanjutan untuk pemilik gedung komersial dan properti investasi guna meningkatkan okupansi tenant korporat serta nilai kapitalisasi aset.',
+      price: 28000000,
+      stock: 20,
+      isFeatured: true,
+      totalSold: 22,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-AM-05', 'ASSET MANAGEMENT'),
+    },
+    {
+      id: 6,
+      sku: 'RRP-MEP-06',
+      modelName: 'TECH-AUDIT',
+      officialTitle: 'Audit Teknis Struktur, MEP & Sertifikasi Bangunan Hijau',
+      name: 'Audit Struktur, MEP & Bangunan Hijau',
+      category: 'Audit Teknis',
+      flavor: 'Due diligence teknis pra-akuisisi & kesiapan SLF',
+      description:
+        'Inspeksi menyeluruh sistem mekanikal, elektrikal, tata udara, dan kelaikan struktur bangunan untuk transaksi properti, perpanjangan SLF, maupun sertifikasi efisiensi energi.',
+      price: 32000000,
+      stock: 14,
+      isFeatured: false,
+      totalSold: 16,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-MEP-06', 'TECHNICAL AUDIT'),
+    },
+    {
+      id: 7,
+      sku: 'RRP-STG-07',
+      modelName: 'SHOW-UNIT',
+      officialTitle: 'Desain Show Unit Properti & Marketing Gallery',
+      name: 'Desain Show Unit & Marketing Gallery',
+      category: 'Marketing Properti',
+      flavor: 'Staging unit apartemen/ruko siap jual & moodboard kurasi',
+      description:
+        'Konsep desain marketing gallery pengembang properti dan show unit residensial maupun komersial guna mempercepat konversi penjualan proyek properti.',
+      price: 42000000,
+      stock: 11,
+      isFeatured: true,
+      totalSold: 21,
+      promoDiscount: 0,
+      image: makeArchitecturalThumbSvg('RRP-STG-07', 'SHOW UNIT GALLERY'),
+    },
+  ];
+}
+
+export function buildRuangrupaDiscounts(): ServerB2bDiscountOffer[] {
+  return [
+    {
+      id: 1,
+      code: 'RRP-CORP-12',
+      title: 'Retainer Advisory Kantor & Aset Komersial 12%',
+      discountType: 'percent',
+      discountValue: 12,
+      minOrderIdr: 50000000,
+      minQty: 2,
+      targetScope: 'all',
+      validUntil: '2026-12-31',
+      notes: 'Berlaku untuk paket kontrak konsultansi multi-gedung atau retainer minimal 2 fase.',
+      isActive: true,
+      createdBy: 'A',
+      createdAt: '15 Nov 2026',
+    },
+    {
+      id: 2,
+      code: 'RRP-HOSP-15',
+      title: 'Paket Masterplan & Hospitality Advisory 15%',
+      discountType: 'percent',
+      discountValue: 15,
+      minOrderIdr: 90000000,
+      minQty: 2,
+      targetScope: 'product',
+      targetProductId: 4,
+      targetProductName: 'Konsep Interior & Lobby Hotel / Resort',
+      validUntil: '2026-12-31',
+      notes: 'Khusus jaringan hotel, resor, apartemen servis, dan kawasan wisata terpadu.',
+      isActive: true,
+      createdBy: 'G',
+      createdAt: '20 Nov 2026',
+    },
+  ];
 }
 
 export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatabase {
   const isoToday = new Date(nowMs).toISOString().slice(0, 10);
-  const dayMs = 86400000;
   const seededCompanies = buildExpandedB2bCompanies(nowMs);
   const seededSchedules = buildExpandedWorkSchedules(seededCompanies, nowMs);
   const seededWorkNotifs = syncOverdueWorkNotifications(seededSchedules, [], nowMs);
 
   return {
-    products: [
-      {
-        id: 1,
-        sku: '595.452.97',
-        modelName: 'BILLY',
-        officialTitle: 'BILLY Rak buku dgn laci, putih, 80x30x106 cm',
-        officialUrl:
-          'https://www.ikea.co.id/in/produk/penyimpanan/lemari-buku/billy-spr-59545297',
-        name: 'Rak Buku (BILLY)',
-        category: 'Penyimpanan',
-        flavor: 'Putih dengan laci beroda • 80x30x106 cm',
-        description:
-          'Rak buku BILLY adalah ikon tercinta yang, berkat keserbagunaannya, dapat digunakan dengan berbagai cara di rumah. Laci beroda mengubah bagian bawah menjadi penyimpanan tertutup untuk segala hal mulai dari kabel hingga matras yoga.',
-        price: 1104150,
-        stock: randomStock10To20(),
-        isFeatured: true,
-        totalSold: 142,
-        promoDiscount: 0,
-        image: '/assets/ikea/billy.jpg',
-      },
-      {
-        id: 2,
-        sku: '704.499.06',
-        modelName: 'LACK',
-        officialTitle: 'LACK Meja tamu, putih, 90x55 cm',
-        officialUrl:
-          'https://www.ikea.co.id/in/produk/meja-sofa/meja-tamu/lack-art-70449906',
-        name: 'Meja Kopi (LACK)',
-        category: 'Ruang Tamu',
-        flavor: 'Putih minimalis • 90x55 cm',
-        description:
-          'Meja LACK berwarna putih ini mudah dikoordinasikan dengan perabotan lainnya. Berkat konstruksinya yang unik, mudah untuk dirakit, diangkat, dan dipindahkan dengan desain ringkas yang fungsional.',
-        price: 799000,
-        stock: randomStock10To20(),
-        isFeatured: true,
-        totalSold: 198,
-        promoDiscount: 0,
-        image: '/assets/ikea/lack.jpg',
-      },
-      {
-        id: 3,
-        sku: '890.307.20',
-        modelName: 'MALM',
-        officialTitle: 'MALM Rangka tempat tidur, tinggi, putih/luröy, 160x200 cm',
-        officialUrl:
-          'https://www.ikea.co.id/in/produk/tempat-tidur/rangka-tempat-tidur-dan-tempat-tidur-dengan-sandaran-kepala-tanpa-pelapis/malm-spr-89030720',
-        name: 'Tempat Tidur (MALM)',
-        category: 'Kamar Tidur',
-        flavor: 'Putih/Luröy • 160x200 cm (Queen)',
-        description:
-          'Desain yang rapi dan cantik dari segala sisinya — tempatkan tempat tidur berdiri sendiri atau dengan kepala tempat tidur menempel pada dinding. Dapat dipadukan dengan kotak penyimpanan beroda MALM untuk ruang ekstra seprai.',
-        price: 3999000,
-        stock: randomStock10To20(),
-        isFeatured: true,
-        totalSold: 87,
-        promoDiscount: 0,
-        image: '/assets/ikea/malm.jpg',
-      },
-      {
-        id: 4,
-        sku: '096.177.29',
-        modelName: 'POÄNG',
-        officialTitle:
-          'POÄNG Kursi berlengan dan bangku kaki, veneer kayu birch/kelinge kuning tua',
-        officialUrl:
-          'https://www.ikea.co.id/in/produk/kursi-santai-bangku-kaki-dan-pouffe/kursi-santai/poang-spr-09617729',
-        name: 'Kursi Santai (POÄNG)',
-        category: 'Kursi Santai',
-        flavor: 'Veneer Kayu Birch / Kelinge Kuning Tua',
-        description:
-          'Kursi berlengan POÄNG memiliki garis lengkung bergaya dari kayu bentwood berlapis yang lentur dan tahan lama, memberikan penyangga yang nyaman untuk leher lengkap dengan bangku kaki berbalut kain corduroy lembut.',
-        price: 3590000,
-        stock: randomStock10To20(),
-        isFeatured: true,
-        totalSold: 165,
-        promoDiscount: 0,
-        image: '/assets/ikea/poang.jpg',
-      },
-      {
-        id: 5,
-        sku: '803.542.76',
-        modelName: 'MICKE',
-        officialTitle: 'MICKE Meja, putih, 105x50 cm',
-        officialUrl: 'https://www.ikea.co.id/in/catalog/products/80354276',
-        name: 'Meja Kerja (MICKE)',
-        category: 'Ruang Kerja',
-        flavor: 'Putih dengan manajemen kabel • 105x50 cm',
-        description:
-          'Tampilan sederhana dan modern yang cocok diletakkan di mana saja. Dapat dipadukan dengan unit laci dalam seri MICKE atau ALEX untuk memperpanjang ruang kerja, serta dilengkapi lubang kabel belakang yang rapi.',
-        price: 1799000,
-        stock: randomStock10To20(),
-        isFeatured: true,
-        totalSold: 134,
-        promoDiscount: 0,
-        image: '/assets/ikea/micke.jpg',
-      },
-      {
-        id: 6,
-        sku: '304.854.25',
-        modelName: 'ALEX',
-        officialTitle: 'ALEX Unit laci beroda, putih, 67x66 cm',
-        officialUrl:
-          'https://www.ikea.co.id/in/produk/ruang-kerja-di-rumah/rak-penyimpanan-meja-kerja/alex-art-30485425',
-        name: 'Lemari Laci (ALEX)',
-        category: 'Ruang Kerja',
-        flavor: 'Putih beroda 6 laci • 67x66 cm',
-        description:
-          'Tampilan rapi yang mudah dipadukan dengan meja kerja maupun diletakkan terpisah. Bagian belakang turut dilapisi sehingga tampil menarik dari segala sisi, lengkap dengan roda dan penahan laci.',
-        price: 1999000,
-        stock: randomStock10To20(),
-        isFeatured: false,
-        totalSold: 96,
-        promoDiscount: 0,
-        image: '/assets/ikea/alex.jpg',
-      },
-      {
-        id: 7,
-        sku: '302.313.15',
-        modelName: 'RANARP',
-        officialTitle: 'RANARP Lampu kerja, putih pudar',
-        officialUrl:
-          'https://www.ikea.co.id/in/produk/lampu/lampu-meja-dan-lampu-jepit/ranarp-art-30231315',
-        name: 'Lampu Meja (RANARP)',
-        category: 'Pencahayaan',
-        flavor: 'Putih Pudar • Sambungan Baja & Kabel Tekstil',
-        description:
-          'Lampu kerja RANARP terinspirasi kerajinan klasik dengan detail sambungan baja dan kabel tekstil bergaris. Alasnya berat dan stabil namun kepala dan lengan lampu mudah diarahkan untuk membaca atau bekerja.',
-        price: 499000,
-        stock: randomStock10To20(),
-        isFeatured: true,
-        totalSold: 118,
-        promoDiscount: 0,
-        image: '/assets/ikea/ranarp.jpg',
-      },
-    ],
-    orders: buildExpandedDemoOrders(nowMs),
+    products: buildRuangrupaPackages(),
+    orders: [],
     b2bCompanies: seededCompanies,
-    b2cCustomers: buildExpandedB2cCustomers(nowMs),
-    tickets: [],
+    b2bDiscounts: buildRuangrupaDiscounts(),
     workSchedules: seededSchedules,
     workNotifications: seededWorkNotifs,
-    stockRandomized1020Applied: true,
-    complaints: [
-      {
-        id: 1,
-        complaintNumber: 'PNG-2026-0001',
-        customerId: 1,
-        customerName: 'Budi Santoso',
-        customerEmail: 'pelanggan@gmail.com',
-        customerPhone: '081234567890',
-        category: 'Pengiriman & Perakitan Furnitur',
-        title: 'Konfirmasi jadwal perakitan Meja Kerja MICKE ORD-2026-1001',
-        description:
-          'Saya ingin memastikan teknisi perakitan membawa perlengkapan untuk Meja Kerja (MICKE) dan Lampu Meja (RANARP) saat paket tiba.',
-        orderNumber: 'ORD-2026-1001',
-        status: 'Selesai',
-        priority: 'Sedang',
-        assignedTo: 'S',
-        solution:
-          'Tim ekspedisi dan perakitan IKEA Alam Sutera sudah menjadwalkan instalasi Meja Kerja MICKE di apartemen Anda dan pemasangan selesai dengan rapi.',
-        messages: [
-          {
-            id: 1,
-            senderRole: 'staff',
-            senderName: 'Karyawan S (IKEA Care)',
-            message:
-              'Halo Pak Budi, tim perakitan kami sudah dijadwalkan bersama pengiriman ORD-2026-1001 agar Meja Kerja MICKE langsung terpasang.',
-            createdAt: '25 Nov 2026, 14:20',
-          },
-          {
-            id: 2,
-            senderRole: 'customer',
-            senderName: 'Budi Santoso',
-            message: 'Terima kasih, meja kerja dan lampu sudah terpasang dengan baik dan kokoh.',
-            createdAt: '25 Nov 2026, 16:45',
-          },
-        ],
-        internalNotes: [
-          {
-            id: 1,
-            authorName: 'Karyawan S',
-            authorRole: 'staff',
-            note: 'Sudah cek kelengkapan sekrup cam-lock seri MICKE di gudang sebelum muat truk.',
-            createdAt: '25 Nov 2026, 14:15',
-          },
-        ],
-        createdAt: '25 Nov 2026, 14:00',
-        createdAtMs: nowMs - 1000 * 60 * 60 * 76,
-        updatedAtMs: nowMs - 1000 * 60 * 60 * 73,
-        resolvedAtMs: nowMs - 1000 * 60 * 60 * 73,
-      },
-      {
-        id: 2,
-        complaintNumber: 'PNG-2026-0002',
-        customerId: 1,
-        customerName: 'Budi Santoso',
-        customerEmail: 'pelanggan@gmail.com',
-        customerPhone: '081234567890',
-        category: 'Promo & Badge IKEA Family',
-        title: 'Klaim benefit IKEA Family Bronze untuk pembelian Lemari Laci ALEX',
-        description:
-          'Apakah badge Bronze saya sudah bisa digunakan untuk potongan biaya pengiriman flat-pack minggu ini?',
-        orderNumber: 'ORD-2026-1001',
-        status: 'Menunggu Balasan Customer',
-        priority: 'Rendah',
-        assignedTo: 'S',
-        solution: '',
-        messages: [
-          {
-            id: 1,
-            senderRole: 'staff',
-            senderName: 'Karyawan S (IKEA Care)',
-            message:
-              'Halo Pak Budi, badge Bronze IKEA Family Anda sudah aktif! Apakah Anda ingin kami kirimkan voucher potongan antar untuk pembelian Lemari Laci (ALEX) berikutnya?',
-            createdAt: '28 Nov 2026, 09:30',
-          },
-        ],
-        internalNotes: [
-          {
-            id: 1,
-            authorName: 'Karyawan S',
-            authorRole: 'staff',
-            note: 'Cek riwayat order pelanggan@gmail.com: valid Bronze, berhak kode IKEACARE-ANTAR.',
-            createdAt: '28 Nov 2026, 09:20',
-          },
-        ],
-        createdAt: '28 Nov 2026, 09:00',
-        createdAtMs: nowMs - 1000 * 60 * 60 * 9,
-        updatedAtMs: nowMs - 1000 * 60 * 60 * 8,
-        resolvedAtMs: null,
-      },
-      {
-        id: 3,
-        complaintNumber: 'PNG-2026-0003',
-        customerId: 2,
-        customerName: 'Dewi Lestari',
-        customerEmail: 'dewi.lestari@yahoo.com',
-        customerPhone: '08176543210',
-        category: 'Kualitas Produk / Komponen',
-        title: 'Dus sudut Rak Buku BILLY sedikit tergores saat pengiriman',
-        description:
-          'Kemasan luar kotak datar (flat-pack) bagian pojok agak tertekan, mohon dipastikan panel di dalamnya aman atau perlu dicek saat bongkar.',
-        orderNumber: 'ORD-2026-1002',
-        status: 'Baru',
-        priority: 'Tinggi',
-        assignedTo: 'F',
-        solution: '',
-        messages: [],
-        internalNotes: [
-          {
-            id: 1,
-            authorName: 'Karyawan F',
-            authorRole: 'staff',
-            note: 'Segera konfirmasi ke kurir area Kemang dan siapkan penggantian panel Rak Buku BILLY bila ditemukan cacat.',
-            createdAt: '28 Nov 2026, 15:10',
-          },
-        ],
-        createdAt: '28 Nov 2026, 15:00',
-        createdAtMs: nowMs - 1000 * 60 * 60 * 3,
-        updatedAtMs: nowMs - 1000 * 60 * 60 * 3,
-        resolvedAtMs: null,
-      },
-    ],
-    complaintCategories: [
-      'Pengiriman & Perakitan Furnitur',
-      'Kualitas Produk / Komponen',
-      'Pembayaran & Tagihan',
-      'Promo & Badge IKEA Family',
-      'Lainnya',
-    ],
-    complaintNotifications: [
-      {
-        id: 1,
-        complaintId: 2,
-        complaintNumber: 'PNG-2026-0002',
-        targetAudience: 'customer',
-        targetCustomerEmail: 'pelanggan@gmail.com',
-        title: 'Balasan Tim IKEA Care',
-        message: 'Tim internal membalas pengaduan PNG-2026-0002 (Menunggu Balasan Customer).',
-        isRead: false,
-        createdAt: '28 Nov 2026, 09:30',
-      },
-      {
-        id: 2,
-        complaintId: 3,
-        complaintNumber: 'PNG-2026-0003',
-        targetAudience: 'internal',
-        title: 'Pengaduan Baru (Prioritas Tinggi)',
-        message:
-          'Dewi Lestari membuat pengaduan PNG-2026-0003: Dus sudut Rak Buku BILLY sedikit tergores saat pengiriman.',
-        isRead: false,
-        createdAt: '28 Nov 2026, 15:00',
-      },
-    ],
+    marketingCosts: [],
+    loyaltyConfig: buildDefaultLoyaltyConfig(),
+    couponRedemptions: [],
+    emailCampaigns: [],
+    websitePromos: [],
+    websiteEngagementEvents: [],
+    customerSurveys: [],
+    customerComplaints: [],
+    earlyWarningThresholds: buildDefaultEarlyWarningThresholds(),
+    earlyWarningCases: [],
+    stockCuratedWarehouseApplied: true,
+    ruangrupaB2bRebrandApplied: true,
     users: [
       {
         id: 1,
         employeeCode: 'ADM-001',
         identifier: '@admin',
-        fullName: 'Administrator IKEA',
-        email: 'admin@ikea-crm.id',
+        fullName: 'Administrator Ruangrupa',
+        email: 'admin@ruangrupaproperti.id',
         phone: '081199001122',
         role: 'admin',
         department: 'Executive Management',
-        position: 'System Administrator',
+        position: 'Managing Partner / Admin',
         monthlyTaskTarget: 10,
         status: 'Active',
         passwordHash: '',
@@ -655,11 +643,11 @@ export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatab
         employeeCode: 'EMP-A',
         identifier: 'A',
         fullName: 'Karyawan A',
-        email: 'a.team@ikea-crm.id',
+        email: 'a.team@ruangrupaproperti.id',
         phone: '081288990001',
         role: 'staff',
-        department: 'Sales B2B',
-        position: 'B2B Account Executive',
+        department: 'Advisory & Valuasi',
+        position: 'Senior Property Consultant',
         monthlyTaskTarget: 8,
         status: 'Active',
         passwordHash: '',
@@ -673,11 +661,11 @@ export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatab
         employeeCode: 'EMP-S',
         identifier: 'S',
         fullName: 'Karyawan S',
-        email: 's.team@ikea-crm.id',
+        email: 's.team@ruangrupaproperti.id',
         phone: '081288990002',
         role: 'staff',
-        department: 'IKEA Care',
-        position: 'Customer Care Specialist',
+        department: 'Client Relations',
+        position: 'Client Relations Lead',
         monthlyTaskTarget: 8,
         status: 'Active',
         passwordHash: '',
@@ -691,11 +679,11 @@ export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatab
         employeeCode: 'EMP-C',
         identifier: 'C',
         fullName: 'Karyawan C',
-        email: 'c.team@ikea-crm.id',
+        email: 'c.team@ruangrupaproperti.id',
         phone: '081288990003',
         role: 'staff',
-        department: 'CRM Retail',
-        position: 'B2C Relationship Officer',
+        department: 'Corporate Leasing',
+        position: 'Commercial Leasing Advisor',
         monthlyTaskTarget: 8,
         status: 'Active',
         passwordHash: '',
@@ -709,11 +697,11 @@ export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatab
         employeeCode: 'EMP-G',
         identifier: 'G',
         fullName: 'Karyawan G',
-        email: 'g.team@ikea-crm.id',
+        email: 'g.team@ruangrupaproperti.id',
         phone: '081288990004',
         role: 'staff',
-        department: 'Operasional',
-        position: 'Interior Order Coordinator',
+        department: 'Desain & Fit-Out',
+        position: 'Commercial Interior Lead',
         monthlyTaskTarget: 8,
         status: 'Active',
         passwordHash: '',
@@ -727,30 +715,12 @@ export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatab
         employeeCode: 'EMP-F',
         identifier: 'F',
         fullName: 'Karyawan F',
-        email: 'f.team@ikea-crm.id',
+        email: 'f.team@ruangrupaproperti.id',
         phone: '081288990005',
         role: 'staff',
-        department: 'IKEA Care',
-        position: 'Quality & Assembly Support',
+        department: 'Audit Teknis',
+        position: 'Technical & MEP Specialist',
         monthlyTaskTarget: 8,
-        status: 'Active',
-        passwordHash: '',
-        passwordSalt: '',
-        tokenVersion: 1,
-        createdAt: isoToday,
-        updatedAt: isoToday,
-      },
-      {
-        id: 7,
-        employeeCode: 'CUST-001',
-        identifier: 'budisantoso',
-        fullName: 'Budi Santoso',
-        email: 'pelanggan@gmail.com',
-        phone: '081234567890',
-        role: 'customer',
-        department: 'Customer',
-        position: 'IKEA Family Member',
-        monthlyTaskTarget: 0,
         status: 'Active',
         passwordHash: '',
         passwordSalt: '',
@@ -760,47 +730,13 @@ export function buildInitialServerDb(nowMs: number = Date.now()): ServerCrmDatab
       },
     ],
     settings: {
-      companyName: 'IKEA Indonesia',
-      email: 'care@ikea-crm.id',
-      whatsapp: '+62 812-9988-7766',
-      address: 'IKEA Alam Sutera, Jl. Jalur Sutera Boulevard No. 45, Tangerang 15320',
+      companyName: 'Ruangrupa Properti',
+      email: 'consultancy@ruangrupaproperti.id',
+      whatsapp: '+62 811-9008-7766',
+      address: 'Jl. Kemang Raya No. 48, Jakarta Selatan 12730',
       announcement:
-        'Temukan furnitur rumah Skandinavia resmi IKEA Indonesia dengan katalog terintegrasi CRM & rekomendasi ruangan.',
+        'Platform CRM terpadu untuk konsultansi properti komersial, studi kelayakan lahan, masterplan kawasan, dan advisory interior.',
     },
-    b2bDiscounts: [
-      {
-        id: 1,
-        code: 'IKEA-CORP-12',
-        title: 'Diskon Korporat Pengadaan Kantor 12%',
-        discountType: 'percent',
-        discountValue: 12,
-        minOrderIdr: 50000000,
-        minQty: 15,
-        targetScope: 'all',
-        validUntil: '2026-12-31',
-        notes: 'Berlaku untuk pengadaan paket workstation MICKE, ALEX, BILLY & RANARP.',
-        isActive: true,
-        createdBy: 'A',
-        createdAt: '15 Nov 2026',
-      },
-      {
-        id: 2,
-        code: 'IKEA-HOTEL-15',
-        title: 'Paket Hospitality & Lounge 15%',
-        discountType: 'percent',
-        discountValue: 15,
-        minOrderIdr: 100000000,
-        minQty: 20,
-        targetScope: 'product',
-        targetProductId: 4,
-        targetProductName: 'Kursi Santai (POÄNG)',
-        validUntil: '2026-12-31',
-        notes: 'Khusus hotel, apartemen co-living, dan ruang lounge korporat.',
-        isActive: true,
-        createdBy: 'G',
-        createdAt: '20 Nov 2026',
-      },
-    ],
     b2bDraft: null,
   };
 }
@@ -811,536 +747,6 @@ function fmtIdDate(ms: number, withTime = false): string {
   const base = `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
   if (!withTime) return base;
   return `${base}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-export function buildExpandedDemoOrders(nowMs: number = Date.now()): ServerStoreOrder[] {
-  const dayMs = 86400000;
-  return [
-    {
-      orderNumber: 'ORD-2026-1001',
-      customerId: 1,
-      customerName: 'Budi Santoso',
-      customerEmail: 'pelanggan@gmail.com',
-      customerPhone: '081234567890',
-      address: 'Apartemen Sudirman Tower A No. 1502, Jakarta Selatan 12190',
-      city: 'Jakarta Selatan',
-      notes: 'Mohon jadwalkan pengiriman sekaligus jasa perakitan apartemen.',
-      paymentMethod: 'QRIS Instant',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Dalam Pengiriman',
-      totalAmount: 2298000,
-      items: [
-        { productId: 5, name: 'Meja Kerja (MICKE)', qty: 1, unitPrice: 1799000 },
-        { productId: 7, name: 'Lampu Meja (RANARP)', qty: 1, unitPrice: 499000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 4 * dayMs, true),
-      createdAtMs: nowMs - 4 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-1002',
-      customerId: 2,
-      customerName: 'Dewi Lestari',
-      customerEmail: 'dewi.lestari@yahoo.com',
-      customerPhone: '08176543210',
-      address: 'Jl. Kemang Raya No. 88, Jakarta Selatan 12730',
-      city: 'Jakarta Selatan',
-      notes: 'Pengiriman sore hari via armada reguler IKEA.',
-      paymentMethod: 'Bank Transfer BCA',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Dikemas Gudang IKEA',
-      totalAmount: 1903150,
-      items: [
-        { productId: 1, name: 'Rak Buku (BILLY)', qty: 1, unitPrice: 1104150 },
-        { productId: 2, name: 'Meja Kopi (LACK)', qty: 1, unitPrice: 799000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 2 * dayMs, true),
-      createdAtMs: nowMs - 2 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0981',
-      customerId: 1,
-      customerName: 'Budi Santoso',
-      customerEmail: 'pelanggan@gmail.com',
-      customerPhone: '081234567890',
-      address: 'Apartemen Sudirman Tower A No. 1502, Jakarta Selatan 12190',
-      city: 'Jakarta Selatan',
-      notes: 'Pembelian lemari laci pendamping ruang kerja.',
-      paymentMethod: 'Bank Transfer BCA',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 1999000,
-      items: [{ productId: 6, name: 'Lemari Laci (ALEX)', qty: 1, unitPrice: 1999000 }],
-      createdAt: fmtIdDate(nowMs - 34 * dayMs, true),
-      createdAtMs: nowMs - 34 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0942',
-      customerId: 1,
-      customerName: 'Budi Santoso',
-      customerEmail: 'pelanggan@gmail.com',
-      customerPhone: '081234567890',
-      address: 'Apartemen Sudirman Tower A No. 1502, Jakarta Selatan 12190',
-      city: 'Jakarta Selatan',
-      notes: 'Meja tamu dan rak buku untuk ruang keluarga apartemen.',
-      paymentMethod: 'Kartu Kredit',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 3007300,
-      items: [
-        { productId: 1, name: 'Rak Buku (BILLY)', qty: 2, unitPrice: 1104150 },
-        { productId: 2, name: 'Meja Kopi (LACK)', qty: 1, unitPrice: 799000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 68 * dayMs, true),
-      createdAtMs: nowMs - 68 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0965',
-      customerId: 2,
-      customerName: 'Dewi Lestari',
-      customerEmail: 'dewi.lestari@yahoo.com',
-      customerPhone: '08176543210',
-      address: 'Jl. Kemang Raya No. 88, Jakarta Selatan 12730',
-      city: 'Jakarta Selatan',
-      notes: 'Kursi santai POÄNG untuk sudut baca.',
-      paymentMethod: 'QRIS Instant',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 3590000,
-      items: [{ productId: 4, name: 'Kursi Santai (POÄNG)', qty: 1, unitPrice: 3590000 }],
-      createdAt: fmtIdDate(nowMs - 45 * dayMs, true),
-      createdAtMs: nowMs - 45 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0930',
-      customerId: 3,
-      customerName: 'Nadia Kartika',
-      customerEmail: 'nadia.kartika@gmail.com',
-      customerPhone: '081398765432',
-      address: 'Jl. Dago Pakar Barat No. 14, Bandung',
-      city: 'Bandung',
-      notes: 'Pengiriman reguler ke Bandung.',
-      paymentMethod: 'Virtual Account Mandiri',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 4498000,
-      items: [
-        { productId: 3, name: 'Tempat Tidur (MALM)', qty: 1, unitPrice: 3999000 },
-        { productId: 7, name: 'Lampu Meja (RANARP)', qty: 1, unitPrice: 499000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 82 * dayMs, true),
-      createdAtMs: nowMs - 82 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0991',
-      customerId: 3,
-      customerName: 'Nadia Kartika',
-      customerEmail: 'nadia.kartika@gmail.com',
-      customerPhone: '081398765432',
-      address: 'Jl. Dago Pakar Barat No. 14, Bandung',
-      city: 'Bandung',
-      notes: 'Tambahan kursi santai & meja kopi.',
-      paymentMethod: 'QRIS Instant',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 4389000,
-      items: [
-        { productId: 4, name: 'Kursi Santai (POÄNG)', qty: 1, unitPrice: 3590000 },
-        { productId: 2, name: 'Meja Kopi (LACK)', qty: 1, unitPrice: 799000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 14 * dayMs, true),
-      createdAtMs: nowMs - 14 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0920',
-      customerId: 4,
-      customerName: 'Andi Wijaya',
-      customerEmail: 'andi.wijaya@gmail.com',
-      customerPhone: '081287651234',
-      address: 'Perumahan Puri Indah Blok C4 No. 9, Jakarta Barat',
-      city: 'Jakarta Barat',
-      notes: 'Setup home office baru.',
-      paymentMethod: 'Bank Transfer BCA',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 3798000,
-      items: [
-        { productId: 5, name: 'Meja Kerja (MICKE)', qty: 1, unitPrice: 1799000 },
-        { productId: 6, name: 'Lemari Laci (ALEX)', qty: 1, unitPrice: 1999000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 96 * dayMs, true),
-      createdAtMs: nowMs - 96 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0996',
-      customerId: 4,
-      customerName: 'Andi Wijaya',
-      customerEmail: 'andi.wijaya@gmail.com',
-      customerPhone: '081287651234',
-      address: 'Perumahan Puri Indah Blok C4 No. 9, Jakarta Barat',
-      city: 'Jakarta Barat',
-      notes: 'Tambah rak buku dan lampu meja.',
-      paymentMethod: 'QRIS Instant',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 1603150,
-      items: [
-        { productId: 1, name: 'Rak Buku (BILLY)', qty: 1, unitPrice: 1104150 },
-        { productId: 7, name: 'Lampu Meja (RANARP)', qty: 1, unitPrice: 499000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 9 * dayMs, true),
-      createdAtMs: nowMs - 9 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0954',
-      customerId: 5,
-      customerName: 'Siti Rahmawati',
-      customerEmail: 'siti.rahmawati@gmail.com',
-      customerPhone: '081355667788',
-      address: 'Jl. Dharmahusada Indah Timur No. 21, Surabaya',
-      city: 'Surabaya',
-      notes: 'Pengiriman antar kota Surabaya.',
-      paymentMethod: 'Virtual Account BRI',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 3999000,
-      items: [{ productId: 3, name: 'Tempat Tidur (MALM)', qty: 1, unitPrice: 3999000 }],
-      createdAt: fmtIdDate(nowMs - 54 * dayMs, true),
-      createdAtMs: nowMs - 54 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-1003',
-      customerId: 5,
-      customerName: 'Siti Rahmawati',
-      customerEmail: 'siti.rahmawati@gmail.com',
-      customerPhone: '081355667788',
-      address: 'Jl. Dharmahusada Indah Timur No. 21, Surabaya',
-      city: 'Surabaya',
-      notes: 'Order kedua ruang tamu keluarga.',
-      paymentMethod: 'QRIS Instant',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Dikemas Gudang IKEA',
-      totalAmount: 2208300,
-      items: [{ productId: 1, name: 'Rak Buku (BILLY)', qty: 2, unitPrice: 1104150 }],
-      createdAt: fmtIdDate(nowMs - 6 * dayMs, true),
-      createdAtMs: nowMs - 6 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0972',
-      customerId: 6,
-      customerName: 'Raka Pratama',
-      customerEmail: 'raka.pratama@gmail.com',
-      customerPhone: '081599001122',
-      address: 'Cluster The Zora BSD City Blok G No. 7, Tangerang',
-      city: 'Tangerang',
-      notes: 'Pick-up & delivery area BSD.',
-      paymentMethod: 'Bank Transfer BCA',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 2598000,
-      items: [
-        { productId: 5, name: 'Meja Kerja (MICKE)', qty: 1, unitPrice: 1799000 },
-        { productId: 2, name: 'Meja Kopi (LACK)', qty: 1, unitPrice: 799000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 21 * dayMs, true),
-      createdAtMs: nowMs - 21 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-1004',
-      customerId: 6,
-      customerName: 'Raka Pratama',
-      customerEmail: 'raka.pratama@gmail.com',
-      customerPhone: '081599001122',
-      address: 'Cluster The Zora BSD City Blok G No. 7, Tangerang',
-      city: 'Tangerang',
-      notes: 'Menunggu konfirmasi transfer untuk unit tambahan.',
-      paymentMethod: 'Virtual Account Mandiri',
-      paymentStatus: 'Menunggu Pembayaran',
-      orderStatus: 'Diproses',
-      totalAmount: 3590000,
-      items: [{ productId: 4, name: 'Kursi Santai (POÄNG)', qty: 1, unitPrice: 3590000 }],
-      createdAt: fmtIdDate(nowMs - 1 * dayMs, true),
-      createdAtMs: nowMs - 1 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0912',
-      customerId: 7,
-      customerName: 'Maya Puspitasari',
-      customerEmail: 'maya.puspitasari@gmail.com',
-      customerPhone: '081788994411',
-      address: 'Jl. Pandanaran No. 52, Semarang',
-      city: 'Semarang',
-      notes: 'Pengiriman reguler ke Semarang.',
-      paymentMethod: 'Kartu Kredit',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 5597000,
-      items: [
-        { productId: 3, name: 'Tempat Tidur (MALM)', qty: 1, unitPrice: 3999000 },
-        { productId: 2, name: 'Meja Kopi (LACK)', qty: 2, unitPrice: 799000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 115 * dayMs, true),
-      createdAtMs: nowMs - 115 * dayMs,
-    },
-    {
-      orderNumber: 'ORD-2026-0988',
-      customerId: 7,
-      customerName: 'Maya Puspitasari',
-      customerEmail: 'maya.puspitasari@gmail.com',
-      customerPhone: '081788994411',
-      address: 'Jl. Pandanaran No. 52, Semarang',
-      city: 'Semarang',
-      notes: 'Repeat order lampu dan lemari kerja.',
-      paymentMethod: 'QRIS Instant',
-      paymentStatus: 'Lunas',
-      orderStatus: 'Terkirim',
-      totalAmount: 2997000,
-      items: [
-        { productId: 6, name: 'Lemari Laci (ALEX)', qty: 1, unitPrice: 1999000 },
-        { productId: 7, name: 'Lampu Meja (RANARP)', qty: 2, unitPrice: 499000 },
-      ],
-      createdAt: fmtIdDate(nowMs - 31 * dayMs, true),
-      createdAtMs: nowMs - 31 * dayMs,
-    },
-  ];
-}
-
-export function buildExpandedB2cCustomers(nowMs: number = Date.now()): ServerB2cCustomer[] {
-  const dayMs = 86400000;
-  return [
-    {
-      id: 1,
-      customerCode: 'CUST-B2C-0001',
-      fullName: 'Budi Santoso',
-      email: 'pelanggan@gmail.com',
-      phone: '081234567890',
-      whatsapp: '081234567890',
-      address: 'Apartemen Sudirman Tower A No. 1502, Jakarta Selatan 12190',
-      city: 'Jakarta Selatan',
-      category: 'Ruang Kerja & Home Office',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Bronze',
-      loyaltyHistory: [
-        {
-          from: 'Member Baru',
-          to: 'Bronze',
-          reason: 'Transaksi ORD-2026-0942 berstatus Lunas',
-          changedBy: 'Sistem Checkout',
-          changedAt: fmtIdDate(nowMs - 68 * dayMs),
-        },
-      ],
-      internalNotes: 'Pelanggan fokus menata ruang kerja minimalis warna putih (seri MICKE, ALEX & RANARP).',
-      activities: [
-        {
-          id: 1,
-          type: 'Follow-up',
-          channel: 'WhatsApp',
-          title: 'Konfirmasi kelengkapan komponen Meja Kerja MICKE ORD-2026-1001',
-          description: 'Rekomendasikan pelengkap Kursi Santai (POÄNG) untuk sudut baca.',
-          followUpDate: '2026-12-03',
-          isFollowUpDone: false,
-          createdBy: 'C',
-          createdAt: fmtIdDate(nowMs - 3 * dayMs),
-          createdAtMs: nowMs - 3 * dayMs,
-        },
-        {
-          id: 3,
-          type: 'Communication',
-          channel: 'WhatsApp',
-          title: 'Ucapan selamat datang IKEA Family Bronze',
-          description: 'Konfirmasi benefit pengiriman apartemen Jakarta Selatan.',
-          followUpDate: '2026-11-25',
-          isFollowUpDone: true,
-          createdBy: 'C',
-          createdAt: fmtIdDate(nowMs - 4 * dayMs),
-          createdAtMs: nowMs - 4 * dayMs,
-        },
-      ],
-      createdAt: fmtIdDate(nowMs - 75 * dayMs),
-      createdAtMs: nowMs - 75 * dayMs,
-    },
-    {
-      id: 2,
-      customerCode: 'CUST-B2C-0002',
-      fullName: 'Dewi Lestari',
-      email: 'dewi.lestari@yahoo.com',
-      phone: '08176543210',
-      whatsapp: '08176543210',
-      address: 'Jl. Kemang Raya No. 88, Jakarta Selatan 12730',
-      city: 'Jakarta Selatan',
-      category: 'Ruang Tamu & Penyimpanan',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Bronze',
-      loyaltyHistory: [
-        {
-          from: 'Member Baru',
-          to: 'Bronze',
-          reason: 'Transaksi ORD-2026-0965 berstatus Lunas',
-          changedBy: 'Sistem Checkout',
-          changedAt: fmtIdDate(nowMs - 45 * dayMs),
-        },
-      ],
-      internalNotes: 'Menyukai furnitur Skandinavia berwarna putih cerah untuk ruang tamu keluarga.',
-      activities: [
-        {
-          id: 2,
-          type: 'Follow-up',
-          channel: 'WhatsApp',
-          title: 'Konfirmasi pengiriman BILLY & LACK Bu Dewi',
-          description: 'Melengkapi ruang tamu modern Kemang.',
-          followUpDate: '2026-12-05',
-          isFollowUpDone: false,
-          createdBy: 'C',
-          createdAt: fmtIdDate(nowMs - 2 * dayMs),
-          createdAtMs: nowMs - 2 * dayMs,
-        },
-      ],
-      createdAt: fmtIdDate(nowMs - 52 * dayMs),
-      createdAtMs: nowMs - 52 * dayMs,
-    },
-    {
-      id: 3,
-      customerCode: 'CUST-B2C-0003',
-      fullName: 'Nadia Kartika',
-      email: 'nadia.kartika@gmail.com',
-      phone: '081398765432',
-      whatsapp: '081398765432',
-      address: 'Jl. Dago Pakar Barat No. 14, Bandung',
-      city: 'Bandung',
-      category: 'IKEA Family Loyal',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Silver',
-      loyaltyHistory: [
-        {
-          from: 'Bronze',
-          to: 'Silver',
-          reason: 'Pemberian badge Silver (pelanggan dekorasi rumah rutin)',
-          changedBy: 'C',
-          changedAt: fmtIdDate(nowMs - 14 * dayMs),
-        },
-      ],
-      internalNotes: 'Sering menata kamar tidur & sudut baca dengan seri MALM, POÄNG, dan RANARP.',
-      activities: [
-        {
-          id: 4,
-          type: 'Note',
-          channel: 'Telepon',
-          title: 'Verifikasi preferensi kamar tidur MALM Putih',
-          description: 'Sudah dikirim penawaran kasur dan laci pendamping.',
-          followUpDate: '2026-11-28',
-          isFollowUpDone: true,
-          createdBy: 'C',
-          createdAt: fmtIdDate(nowMs - 1 * dayMs),
-          createdAtMs: nowMs - 1 * dayMs,
-        },
-      ],
-      createdAt: fmtIdDate(nowMs - 88 * dayMs),
-      createdAtMs: nowMs - 88 * dayMs,
-    },
-    {
-      id: 4,
-      customerCode: 'CUST-B2C-0004',
-      fullName: 'Andi Wijaya',
-      email: 'andi.wijaya@gmail.com',
-      phone: '081287651234',
-      whatsapp: '081287651234',
-      address: 'Perumahan Puri Indah Blok C4 No. 9, Jakarta Barat',
-      city: 'Jakarta Barat',
-      category: 'Ruang Kerja & Home Office',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Bronze',
-      loyaltyHistory: [
-        {
-          from: 'Member Baru',
-          to: 'Bronze',
-          reason: 'Transaksi ORD-2026-0920 berstatus Lunas',
-          changedBy: 'Sistem Checkout',
-          changedAt: fmtIdDate(nowMs - 96 * dayMs),
-        },
-      ],
-      internalNotes: 'Desainer produk yang membeli perlengkapan studio rumah seri MICKE & ALEX.',
-      activities: [],
-      createdAt: fmtIdDate(nowMs - 102 * dayMs),
-      createdAtMs: nowMs - 102 * dayMs,
-    },
-    {
-      id: 5,
-      customerCode: 'CUST-B2C-0005',
-      fullName: 'Siti Rahmawati',
-      email: 'siti.rahmawati@gmail.com',
-      phone: '081355667788',
-      whatsapp: '081355667788',
-      address: 'Jl. Dharmahusada Indah Timur No. 21, Surabaya',
-      city: 'Surabaya',
-      category: 'Kamar Tidur & Keluarga',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Bronze',
-      loyaltyHistory: [
-        {
-          from: 'Member Baru',
-          to: 'Bronze',
-          reason: 'Transaksi ORD-2026-0954 berstatus Lunas',
-          changedBy: 'Sistem Checkout',
-          changedAt: fmtIdDate(nowMs - 54 * dayMs),
-        },
-      ],
-      internalNotes: 'Pelanggan loyal area Surabaya Timur, repeat order untuk ruang baca keluarga.',
-      activities: [],
-      createdAt: fmtIdDate(nowMs - 60 * dayMs),
-      createdAtMs: nowMs - 60 * dayMs,
-    },
-    {
-      id: 6,
-      customerCode: 'CUST-B2C-0006',
-      fullName: 'Raka Pratama',
-      email: 'raka.pratama@gmail.com',
-      phone: '081599001122',
-      whatsapp: '081599001122',
-      address: 'Cluster The Zora BSD City Blok G No. 7, Tangerang',
-      city: 'Tangerang',
-      category: 'Hunian Minimalis BSD',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Bronze',
-      loyaltyHistory: [
-        {
-          from: 'Member Baru',
-          to: 'Bronze',
-          reason: 'Transaksi ORD-2026-0972 berstatus Lunas',
-          changedBy: 'Sistem Checkout',
-          changedAt: fmtIdDate(nowMs - 21 * dayMs),
-        },
-      ],
-      internalNotes: 'Menghuni rumah baru di BSD, berpotensi upgrade ke Silver setelah pelunasan POÄNG.',
-      activities: [],
-      createdAt: fmtIdDate(nowMs - 26 * dayMs),
-      createdAtMs: nowMs - 26 * dayMs,
-    },
-    {
-      id: 7,
-      customerCode: 'CUST-B2C-0007',
-      fullName: 'Maya Puspitasari',
-      email: 'maya.puspitasari@gmail.com',
-      phone: '081788994411',
-      whatsapp: '081788994411',
-      address: 'Jl. Pandanaran No. 52, Semarang',
-      city: 'Semarang',
-      category: 'IKEA Family Loyal',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Silver',
-      loyaltyHistory: [
-        {
-          from: 'Bronze',
-          to: 'Silver',
-          reason: 'Repeat buyer Semarang dengan nilai belanja di atas Rp 8 juta',
-          changedBy: 'C',
-          changedAt: fmtIdDate(nowMs - 31 * dayMs),
-        },
-      ],
-      internalNotes: 'Pelanggan Semarang yang rutin berbelanja furnitur kamar & ruang kerja.',
-      activities: [],
-      createdAt: fmtIdDate(nowMs - 122 * dayMs),
-      createdAtMs: nowMs - 122 * dayMs,
-    },
-  ];
 }
 
 export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2bCompany[] {
@@ -1356,10 +762,10 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
     unitPrice: number,
     discountPercent: number,
     daysAgo: number,
-    paymentStatus: 'Lunas' | 'Termin B2B' | 'Menunggu Pembayaran',
+    paymentStatus: 'Lunas' | 'Termin' | 'Termin B2B' | 'Menunggu Pembayaran',
     createdBy: string,
     notes: string
-  ) => {
+  ): ServerB2bCompanyOrder => {
     const grossAmountIdr = qty * unitPrice;
     const netAmountIdr = Math.round(grossAmountIdr * (1 - discountPercent / 100));
     return {
@@ -1385,7 +791,7 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
     {
       id: 1,
       ptName: 'PT Arsitektur Ruang Nusantara',
-      brandName: 'Nusantara Co-Working & Studio',
+      brandName: 'Nusantara Commercial Hub',
       industry: 'Korporasi & Perkantoran',
       address: 'Kawasan CBD Alam Sutera Kav. 14, Tangerang Selatan',
       city: 'Tangerang',
@@ -1395,14 +801,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'procurement@ruangnusantara.co.id',
       npwp: '01.234.567.8-012.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'IKEA for Business Website',
-      interestedProduct: 'Meja Kerja (MICKE), Lemari Laci (ALEX) & Lampu Meja (RANARP)',
-      businessNeeds: 'Pengadaan 40 workstation ergonomis lengkap untuk hub co-working baru di Alam Sutera.',
-      estimatedValueIdr: 85000000,
-      cooperationNotes: 'Membutuhkan jadwal pengiriman bertahap dan tim perakitan IKEA for Business.',
+      leadSource: 'Portal Ruangrupa Properti',
+      interestedProduct: 'Konsultansi & Fit-Out Kantor Korporat, Studi Kelayakan & Valuasi Komersial',
+      businessNeeds: 'Kajian tata ruang gedung perkantoran 6 lantai serta konsultansi fit-out kantor korporat Alam Sutera.',
+      estimatedValueIdr: 120000000,
+      cooperationNotes: 'Membutuhkan survei lokasi dan jadwal presentasi konsep ruang kerja modern ke direksi.',
       assignedStaff: 'A',
       prospectStatus: 'Negotiation',
-      initialCommunicationNote: 'PIC merespons positif penawaran paket workstation MICKE + ALEX.',
+      initialCommunicationNote: 'Kontak utama merespons positif proposal space planning dan valuasi efisiensi lantai.',
       isCustomer: false,
       isArchived: false,
       createdAt: fmtIdDate(nowMs - 19 * dayMs),
@@ -1411,11 +817,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 1,
           fullName: 'Irwan Wijaya',
-          jobTitle: 'Head of Purchasing',
-          department: 'Procurement',
+          jobTitle: 'Head of Real Estate & Procurement',
+          department: 'Corporate Real Estate',
           whatsappPhone: '081299887766',
           email: 'irwan@ruangnusantara.co.id',
-          relationshipNotes: 'Decision Maker utama persetujuan vendor interior',
+          relationshipNotes: 'Decision Maker utama persetujuan konsultan properti & fit-out',
           isPrimary: true,
         },
       ],
@@ -1424,8 +830,8 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
           id: 1,
           activityType: 'Follow-up',
           channel: 'WhatsApp',
-          summary: 'Follow-up quotation 40 unit MICKE & ALEX untuk Alam Sutera',
-          detail: 'Kirim katalog spesifikasi ukuran dan jadwal perakitan teknisi IKEA.',
+          summary: 'Follow-up proposal konsultansi fit-out gedung 6 lantai Alam Sutera',
+          detail: 'Kirim deck analisis NLA/GFA serta timeline pengerjaan desain & supervisi.',
           nextFollowUpDate: '2026-12-04',
           isFollowUpDone: false,
           createdBy: 'A',
@@ -1438,7 +844,7 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       id: 2,
       ptName: 'CV Graha Hunian Modern',
       brandName: 'Graha Residence & Co-Living',
-      industry: 'Properti & Desain Interior',
+      industry: 'Properti & Pengembang Residensial',
       address: 'Jl. Boulevard Kelapa Gading Blok LA No. 12',
       city: 'Jakarta Utara',
       country: 'Indonesia',
@@ -1448,13 +854,13 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       npwp: '02.345.678.9-034.000',
       companySize: '201 - 500 Karyawan',
       leadSource: 'Referensi / Referral',
-      interestedProduct: 'Tempat Tidur (MALM), Rak Buku (BILLY) & Meja Kopi (LACK)',
-      businessNeeds: 'Furnishing 25 unit apartemen studio & 1BR siap huni di Jakarta Utara.',
-      estimatedValueIdr: 145000000,
-      cooperationNotes: 'Kontrak pengadaan furnitur unit aktif dengan termin pembayaran 30 hari.',
+      interestedProduct: 'Desain Show Unit & Marketing Gallery, Studi Kelayakan & Valuasi Komersial',
+      businessNeeds: 'Perancangan show unit tower residensial & kajian kelayakan komersial podium Kelapa Gading.',
+      estimatedValueIdr: 195000000,
+      cooperationNotes: 'Kontrak advisory aktif dengan termin bertahap per tahapan deliverable proyek.',
       assignedStaff: 'A',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Sudah disetujui dan resmi berstatus Customer B2B IKEA for Business.',
+      initialCommunicationNote: 'Sudah disetujui dan resmi berstatus Klien Korporat Ruangrupa Properti.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(75),
@@ -1467,11 +873,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 3,
           fullName: 'Rina Marlina',
-          jobTitle: 'Direktur Utama',
+          jobTitle: 'Direktur Pengembangan Proyek',
           department: 'Executive',
           whatsappPhone: '081388776655',
           email: 'rina@grahahunian.id',
-          relationshipNotes: 'Penandatangan kontrak pengadaan utama',
+          relationshipNotes: 'Penandatangan kontrak advisory utama',
           isPrimary: true,
         },
       ],
@@ -1480,8 +886,8 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
           id: 2,
           activityType: 'Follow-up',
           channel: 'Telepon',
-          summary: 'Evaluasi instalasi batch 1 Tempat Tidur MALM & BILLY',
-          detail: 'Pastikan kelengkapan slat Luröy dan cek kebutuhan batch ke-3.',
+          summary: 'Evaluasi serah terima konsep show unit Tower B Kelapa Gading',
+          detail: 'Pastikan revisi palet material travertine & pencahayaan lobby disetujui.',
           nextFollowUpDate: '2026-12-10',
           isFollowUpDone: false,
           createdBy: 'A',
@@ -1490,9 +896,9 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         },
       ],
       orders: [
-        makeOrder(1, 'B2B-2026-0001', 3, 'Tempat Tidur (MALM)', 15, 3999000, 10, 62, 'Lunas', 'A', 'Batch 1 apartemen studio Kelapa Gading.'),
-        makeOrder(2, 'B2B-2026-0002', 1, 'Rak Buku (BILLY)', 20, 1104150, 10, 28, 'Lunas', 'A', 'Batch 2 rak penyimpanan dan meja pendamping.'),
-        makeOrder(3, 'B2B-2026-0006', 2, 'Meja Kopi (LACK)', 24, 799000, 10, 4, 'Termin B2B', 'A', 'Batch 3 meja tamu tower B.'),
+        makeOrder(1, 'B2B-2026-0001', 1, 'Studi Kelayakan & Valuasi Komersial', 2, 45000000, 10, 62, 'Lunas', 'A', 'Kajian kelayakan & proyeksi yield tower A-B.'),
+        makeOrder(2, 'B2B-2026-0002', 7, 'Desain Show Unit & Marketing Gallery', 2, 42000000, 10, 28, 'Lunas', 'A', 'Desain show unit tipe studio & 2BR.'),
+        makeOrder(3, 'B2B-2026-0006', 5, 'Retainer Manajemen Aset & Okupansi', 1, 28000000, 10, 4, 'Termin', 'A', 'Retainer optimasi sewa area ritel podium.'),
       ],
     },
     {
@@ -1508,14 +914,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'hendra@indotama.com',
       npwp: '03.456.789.0-056.000',
       companySize: '> 500 Karyawan',
-      leadSource: 'Pameran Interior & Properti',
-      interestedProduct: 'Kursi Santai (POÄNG) & Lampu Meja (RANARP)',
-      businessNeeds: 'Pengisian lounge kamar tamu dan reading corner di 5 properti hotel Jakarta & Bali.',
-      estimatedValueIdr: 120000000,
-      cooperationNotes: 'Pengiriman bertahap ke warehouse Jakarta dan Bali.',
+      leadSource: 'Forum Investasi Properti',
+      interestedProduct: 'Konsep Interior & Lobby Hotel / Resort, Audit Struktur, MEP & Bangunan Hijau',
+      businessNeeds: 'Konsep revitalisasi lobby & kamar tamu 5 properti butik hotel di Jakarta dan Bali.',
+      estimatedValueIdr: 210000000,
+      cooperationNotes: 'Pendampingan bertahap lintas properti Jakarta & Bali.',
       assignedStaff: 'G',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Uji sampel rangka bentwood POÄNG dinyatakan sangat nyaman.',
+      initialCommunicationNote: 'Moodboard material oak-beige-travertine disetujui komite desain Indotama.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(85),
@@ -1528,11 +934,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 4,
           fullName: 'Hendra Kusuma',
-          jobTitle: 'Project & Interior Head',
-          department: 'Design & Procurement',
+          jobTitle: 'VP Asset & Hospitality Design',
+          department: 'Design & Development',
           whatsappPhone: '081122334455',
           email: 'hendra@indotama.com',
-          relationshipNotes: 'Penentu spesifikasi material & garansi rangka POÄNG',
+          relationshipNotes: 'Penentu konsep interior dan audit kualitas properti hotel',
           isPrimary: true,
         },
       ],
@@ -1541,8 +947,8 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
           id: 4,
           activityType: 'Follow-up',
           channel: 'Meeting',
-          summary: 'Konfirmasi jadwal pengiriman batch hotel POÄNG & RANARP',
-          detail: 'Jadwal armada Jakarta & Bali terkonfirmasi sesuai SLA.',
+          summary: 'Presentasi progres konsep lobby & kamar properti Seminyak',
+          detail: 'Approval spesifikasi finishing batu alam dan tata cahaya hangat.',
           nextFollowUpDate: '2026-11-26',
           isFollowUpDone: true,
           createdBy: 'G',
@@ -1551,9 +957,9 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         },
       ],
       orders: [
-        makeOrder(1, 'B2B-2026-0003', 4, 'Kursi Santai (POÄNG)', 12, 3590000, 15, 70, 'Lunas', 'G', 'Batch lounge hotel Senayan Jakarta.'),
-        makeOrder(2, 'B2B-2026-0004', 4, 'Kursi Santai (POÄNG)', 10, 3590000, 15, 36, 'Lunas', 'G', 'Pengiriman properti Seminyak Bali.'),
-        makeOrder(3, 'B2B-2026-0005', 7, 'Lampu Meja (RANARP)', 25, 499000, 10, 5, 'Lunas', 'G', 'Lampu baca kamar hotel Jakarta & Bali.'),
+        makeOrder(1, 'B2B-2026-0003', 4, 'Konsep Interior & Lobby Hotel / Resort', 2, 52000000, 15, 70, 'Lunas', 'G', 'Revitalisasi lobby & lounge Senayan.'),
+        makeOrder(2, 'B2B-2026-0004', 4, 'Konsep Interior & Lobby Hotel / Resort', 2, 52000000, 15, 36, 'Lunas', 'G', 'Pengembangan sayap vila Seminyak Bali.'),
+        makeOrder(3, 'B2B-2026-0005', 6, 'Audit Struktur, MEP & Bangunan Hijau', 1, 32000000, 10, 5, 'Lunas', 'G', 'Audit MEP & sertifikasi efisiensi energi.'),
       ],
     },
     {
@@ -1569,14 +975,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'partner@kreasihub.id',
       npwp: '04.112.223.4-605.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'Cold Outreach Sales',
-      interestedProduct: 'Rak Buku (BILLY) & Meja Kerja (MICKE)',
-      businessNeeds: 'Penataan ruang perpustakaan dan ruang baca mahasiswa di Surabaya.',
-      estimatedValueIdr: 68000000,
-      cooperationNotes: 'Menunggu persetujuan penawaran pengiriman Surabaya.',
+      leadSource: 'Cold Outreach Advisory',
+      interestedProduct: 'Masterplan Kawasan & Zoning Komersial',
+      businessNeeds: 'Penataan masterplan kampus terpadu dan zona fasilitas publik Surabaya Barat.',
+      estimatedValueIdr: 95000000,
+      cooperationNotes: 'Menunggu persetujuan penawaran kajian zoning & tata massa.',
       assignedStaff: 'G',
       prospectStatus: 'Quotation Sent',
-      initialCommunicationNote: 'Penawaran resmi IKEA for Business sudah dikirim ke Direktur Operasional.',
+      initialCommunicationNote: 'Proposal resmi Ruangrupa Properti telah dikirim ke Direktur Operasional.',
       isCustomer: false,
       isArchived: false,
       createdAt: fmtIdDate(nowMs - 9 * dayMs),
@@ -1589,7 +995,7 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
           department: 'Commercial',
           whatsappPhone: '081577889900',
           email: 'bagas@kreasihub.id',
-          relationshipNotes: 'PIC negosiasi pengadaan furnitur perpustakaan',
+          relationshipNotes: 'Kontak negosiasi masterplan fasilitas kampus',
           isPrimary: true,
         },
       ],
@@ -1598,8 +1004,8 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
           id: 3,
           activityType: 'Follow-up',
           channel: 'Meeting',
-          summary: 'Review penawaran QUO-IKEA-2026-041 dengan Pak Bagas',
-          detail: 'Konfirmasi ketersediaan stok 35 unit BILLY putih.',
+          summary: 'Review penawaran QUO-RRP-2026-041 dengan Pak Bagas',
+          detail: 'Konfirmasi cakupan kajian KDB/KLB dan tata sirkulasi kawasan.',
           nextFollowUpDate: '2026-12-02',
           isFollowUpDone: false,
           createdBy: 'G',
@@ -1621,14 +1027,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'ops@awandigital.id',
       npwp: '05.221.334.1-011.000',
       companySize: '201 - 500 Karyawan',
-      leadSource: 'IKEA for Business Website',
-      interestedProduct: 'Meja Kerja (MICKE) & Lemari Laci (ALEX)',
-      businessNeeds: 'Pengadaan meja kerja tim engineering dan ruang fokus.',
-      estimatedValueIdr: 135000000,
-      cooperationNotes: 'Kontrak tahunan ekspansi workstation HQ Jakarta.',
+      leadSource: 'Portal Ruangrupa Properti',
+      interestedProduct: 'Konsultansi & Fit-Out Kantor Korporat',
+      businessNeeds: 'Ekspansi ruang kerja 3 lantai di Kuningan dengan desain akustik & ruang kolaborasi.',
+      estimatedValueIdr: 155000000,
+      cooperationNotes: 'Kontrak tahunan ekspansi workstation & ruang rapat HQ Jakarta.',
       assignedStaff: 'A',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Order rutin tiap ekspansi divisi engineering.',
+      initialCommunicationNote: 'Order advisory rutin tiap ekspansi lantai kantor.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(125),
@@ -1641,25 +1047,25 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 6,
           fullName: 'Dimas Prasetyo',
-          jobTitle: 'VP Workplace Ops',
-          department: 'Operations',
+          jobTitle: 'VP Workplace Strategy',
+          department: 'Workplace Ops',
           whatsappPhone: '081233445566',
           email: 'dimas@awandigital.id',
-          relationshipNotes: 'PIC pengadaan kantor Kuningan',
+          relationshipNotes: 'Kontak ekspansi kantor Kuningan',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0007', 5, 'Meja Kerja (MICKE)', 20, 1799000, 12, 118, 'Lunas', 'A', 'Setup floor 18 tim produk.'),
-        makeOrder(2, 'B2B-2026-0008', 6, 'Lemari Laci (ALEX)', 18, 1999000, 12, 58, 'Lunas', 'A', 'Unit penyimpanan workstation.'),
-        makeOrder(3, 'B2B-2026-0009', 5, 'Meja Kerja (MICKE)', 15, 1799000, 12, 12, 'Lunas', 'A', 'Ekspansi tim AI & Data.'),
+        makeOrder(1, 'B2B-2026-0007', 3, 'Konsultansi & Fit-Out Kantor Korporat', 2, 38500000, 12, 118, 'Lunas', 'A', 'Desain lantai 18 & zona engineering.'),
+        makeOrder(2, 'B2B-2026-0008', 6, 'Audit Struktur, MEP & Bangunan Hijau', 1, 32000000, 12, 58, 'Lunas', 'A', 'Audit tata udara & beban listrik ruang server.'),
+        makeOrder(3, 'B2B-2026-0009', 3, 'Konsultansi & Fit-Out Kantor Korporat', 1, 38500000, 12, 12, 'Lunas', 'A', 'Ekspansi lantai 19 divisi produk.'),
       ],
     },
     {
       id: 6,
       ptName: 'RS Mitra Sehat Sentosa',
-      brandName: 'Mitra Sehat Care Center',
+      brandName: 'Mitra Sehat Medical Tower',
       industry: 'Kesehatan & Rumah Sakit',
       address: 'Jl. Jenderal Ahmad Yani No. 45',
       city: 'Bekasi',
@@ -1670,11 +1076,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       npwp: '06.332.445.2-407.000',
       companySize: '> 500 Karyawan',
       leadSource: 'Referensi / Referral',
-      interestedProduct: 'Kursi Santai (POÄNG) & Rak Buku (BILLY)',
-      businessNeeds: 'Ruang tunggu VIP keluarga pasien & ruang administrasi klinik.',
-      estimatedValueIdr: 92000000,
-      cooperationNotes: 'Prioritas pengiriman pagi hari dan perakitan penuh.',
-      assignedStaff: 'G',
+      interestedProduct: 'Audit Struktur, MEP & Bangunan Hijau, Konsep Interior & Lobby Hotel / Resort',
+      businessNeeds: 'Kajian perluasan sayap rawat inap VIP dan audit teknis MEP standar rumah sakit.',
+      estimatedValueIdr: 140000000,
+      cooperationNotes: 'Prioritas kepatuhan SLF dan alur sirkulasi pasien.',
+      assignedStaff: 'S',
       prospectStatus: 'Approved',
       initialCommunicationNote: 'Disetujui manajemen rumah sakit untuk sayap rawat inap baru.',
       isCustomer: true,
@@ -1682,32 +1088,32 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       approvedAt: isoAt(95),
       approvedAtMs: nowMs - 95 * dayMs,
       convertedAt: fmtIdDate(nowMs - 95 * dayMs),
-      convertedBy: 'G',
+      convertedBy: 'S',
       createdAt: fmtIdDate(nowMs - 110 * dayMs),
       createdAtMs: nowMs - 110 * dayMs,
       pics: [
         {
           id: 7,
           fullName: 'dr. Ratna Sari',
-          jobTitle: 'Kepala Pengadaan Sarpras',
+          jobTitle: 'Kepala Pengembangan Fasilitas',
           department: 'General Affairs',
           whatsappPhone: '081377665544',
           email: 'ratna@mitrasehat.co.id',
-          relationshipNotes: 'Penanggung jawab fasilitas ruang tunggu',
+          relationshipNotes: 'Penanggung jawab fasilitas gedung rumah sakit',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0010', 4, 'Kursi Santai (POÄNG)', 14, 3590000, 15, 78, 'Lunas', 'G', 'Lounge tunggu VIP lantai 3.'),
-        makeOrder(2, 'B2B-2026-0011', 1, 'Rak Buku (BILLY)', 16, 1104150, 10, 21, 'Lunas', 'G', 'Arsip rekam medis & ruang administrasi.'),
+        makeOrder(1, 'B2B-2026-0010', 6, 'Audit Struktur, MEP & Bangunan Hijau', 2, 32000000, 10, 78, 'Lunas', 'S', 'Audit kelayakan struktur & MEP sayap timur.'),
+        makeOrder(2, 'B2B-2026-0011', 4, 'Konsep Interior & Lobby Hotel / Resort', 1, 52000000, 12, 21, 'Lunas', 'S', 'Desain lobby hospitality & lounge keluarga VIP.'),
       ],
     },
     {
       id: 7,
       ptName: 'PT Kopi Senja Sejahtera',
-      brandName: 'Kopi Senja Roastery & Cafe',
-      industry: 'Kuliner & F&B',
+      brandName: 'Kopi Senja Flagship Property',
+      industry: 'Komersial F&B & Ritel',
       address: 'Jl. Senopati No. 64, Kebayoran Baru',
       city: 'Jakarta Selatan',
       country: 'Indonesia',
@@ -1716,45 +1122,45 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'expansion@kopisenja.id',
       npwp: '07.441.556.3-013.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'Pameran Interior & Properti',
-      interestedProduct: 'Meja Kopi (LACK), Kursi Santai (POÄNG) & Lampu Meja (RANARP)',
-      businessNeeds: 'Furnishing 8 outlet kafe konsep Scandinavian cozy di Jabodetabek.',
-      estimatedValueIdr: 110000000,
-      cooperationNotes: 'Repeat order tiap pembukaan cabang baru.',
-      assignedStaff: 'A',
+      leadSource: 'Forum Investasi Properti',
+      interestedProduct: 'Studi Kelayakan & Valuasi Komersial, Desain Show Unit & Marketing Gallery',
+      businessNeeds: 'Evaluasi lokasi ekspansi flagship store dan desain konsep flagship ruang komersial.',
+      estimatedValueIdr: 115000000,
+      cooperationNotes: 'Repeat advisory setiap pembukaan lokasi flagship di Jakarta & Tangerang.',
+      assignedStaff: 'S',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Desain kafe cocok dengan seri LACK & RANARP.',
+      initialCommunicationNote: 'Konsep arsitektur earthy & oak menyatu dengan brand identity klien.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(105),
       approvedAtMs: nowMs - 105 * dayMs,
       convertedAt: fmtIdDate(nowMs - 105 * dayMs),
-      convertedBy: 'A',
+      convertedBy: 'S',
       createdAt: fmtIdDate(nowMs - 115 * dayMs),
       createdAtMs: nowMs - 115 * dayMs,
       pics: [
         {
           id: 8,
           fullName: 'Kevin Tanoto',
-          jobTitle: 'Founder & Ops Director',
-          department: 'Operations',
+          jobTitle: 'Founder & Expansion Director',
+          department: 'Real Estate & Store Ops',
           whatsappPhone: '081199882233',
           email: 'kevin@kopisenja.id',
-          relationshipNotes: 'Pengambil keputusan desain interior cabang',
+          relationshipNotes: 'Pengambil keputusan akuisisi sewa lokasi & desain outlet',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0012', 2, 'Meja Kopi (LACK)', 30, 799000, 10, 92, 'Lunas', 'A', 'Outlet Senopati & Kemang.'),
-        makeOrder(2, 'B2B-2026-0013', 7, 'Lampu Meja (RANARP)', 35, 499000, 10, 48, 'Lunas', 'A', 'Pencahayaan meja bar & sudut baca.'),
-        makeOrder(3, 'B2B-2026-0014', 4, 'Kursi Santai (POÄNG)', 8, 3590000, 10, 7, 'Lunas', 'A', 'Cabang baru PIK Avenue.'),
+        makeOrder(1, 'B2B-2026-0012', 1, 'Studi Kelayakan & Valuasi Komersial', 1, 45000000, 10, 92, 'Lunas', 'S', 'Riset trafik & valuasi sewa area Senopati.'),
+        makeOrder(2, 'B2B-2026-0013', 7, 'Desain Show Unit & Marketing Gallery', 1, 42000000, 10, 48, 'Lunas', 'S', 'Konsep flagship store Kemang.'),
+        makeOrder(3, 'B2B-2026-0014', 5, 'Retainer Manajemen Aset & Okupansi', 1, 28000000, 10, 7, 'Lunas', 'S', 'Negosiasi kontrak sewa cabang PIK.'),
       ],
     },
     {
       id: 8,
       ptName: 'PT Mega Ritel Mandiri',
-      brandName: 'Mega Lifestyle Store',
+      brandName: 'Mega Lifestyle Mall',
       industry: 'Ritel & Pusat Perbelanjaan',
       address: 'Jl. Thamrin Boulevard No. 10',
       city: 'Jakarta Pusat',
@@ -1764,38 +1170,38 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'storeops@megaritel.co.id',
       npwp: '08.552.667.4-022.000',
       companySize: '> 500 Karyawan',
-      leadSource: 'IKEA for Business Website',
-      interestedProduct: 'Rak Buku (BILLY) & Meja Kopi (LACK)',
-      businessNeeds: 'Display rak produk dan area istirahat pengunjung butik ritel.',
-      estimatedValueIdr: 78000000,
-      cooperationNotes: 'Pembayaran termin B2B 14 hari.',
-      assignedStaff: 'A',
+      leadSource: 'Portal Ruangrupa Properti',
+      interestedProduct: 'Retainer Manajemen Aset & Okupansi',
+      businessNeeds: 'Kurasi ulang tenant mix pusat perbelanjaan & efisiensi ruang ritel lantai 1-3.',
+      estimatedValueIdr: 98000000,
+      cooperationNotes: 'Pembayaran termin 14 hari setelah laporan bulanan.',
+      assignedStaff: 'C',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Pengiriman malam hari di luar jam operasional mall.',
+      initialCommunicationNote: 'Fokus peningkatan yield sewa per meter persegi area komersial.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(65),
       approvedAtMs: nowMs - 65 * dayMs,
       convertedAt: fmtIdDate(nowMs - 65 * dayMs),
-      convertedBy: 'A',
+      convertedBy: 'C',
       createdAt: fmtIdDate(nowMs - 80 * dayMs),
       createdAtMs: nowMs - 80 * dayMs,
       pics: [
         {
           id: 9,
           fullName: 'Tania Wijaya',
-          jobTitle: 'Visual Merchandising Lead',
-          department: 'Store Design',
+          jobTitle: 'Leasing & Mall Asset Lead',
+          department: 'Asset Management',
           whatsappPhone: '081244556677',
           email: 'tania@megaritel.co.id',
-          relationshipNotes: 'Koordinator display seluruh gerai',
+          relationshipNotes: 'Koordinator leasing seluruh lantai komersial',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0015', 1, 'Rak Buku (BILLY)', 25, 1104150, 10, 52, 'Lunas', 'A', 'Display aksesoris flagship Thamrin.'),
-        makeOrder(2, 'B2B-2026-0016', 2, 'Meja Kopi (LACK)', 20, 799000, 10, 16, 'Termin B2B', 'A', 'Display meja promo musiman.'),
+        makeOrder(1, 'B2B-2026-0015', 5, 'Retainer Manajemen Aset & Okupansi', 2, 28000000, 10, 52, 'Lunas', 'C', 'Re-zoning tenant mix Q3.'),
+        makeOrder(2, 'B2B-2026-0016', 5, 'Retainer Manajemen Aset & Okupansi', 1, 28000000, 10, 16, 'Termin', 'C', 'Advisory negosiasi anchor tenant baru.'),
       ],
     },
     {
@@ -1812,37 +1218,37 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       npwp: '09.663.778.5-091.000',
       companySize: '> 500 Karyawan',
       leadSource: 'Referensi / Referral',
-      interestedProduct: 'Kursi Santai (POÄNG) & Lemari Laci (ALEX)',
-      businessNeeds: 'Penataan ruang konsultasi nasabah prioritas & ruang back-office.',
-      estimatedValueIdr: 160000000,
-      cooperationNotes: 'Vendor resmi pengadaan interior cabang utama.',
-      assignedStaff: 'G',
+      interestedProduct: 'Konsultansi & Fit-Out Kantor Korporat, Audit Struktur, MEP & Bangunan Hijau',
+      businessNeeds: 'Standarisasi desain interior lounge nasabah prioritas & kantor wilayah.',
+      estimatedValueIdr: 180000000,
+      cooperationNotes: 'Konsultan resmi pengadaan desain cabang utama.',
+      assignedStaff: 'C',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Lolos audit vendor perbankan.',
+      initialCommunicationNote: 'Lolos proses kurasi vendor perbankan nasional.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(98),
       approvedAtMs: nowMs - 98 * dayMs,
       convertedAt: fmtIdDate(nowMs - 98 * dayMs),
-      convertedBy: 'G',
+      convertedBy: 'C',
       createdAt: fmtIdDate(nowMs - 112 * dayMs),
       createdAtMs: nowMs - 112 * dayMs,
       pics: [
         {
           id: 10,
           fullName: 'Budianto Halim',
-          jobTitle: 'Head of General Services',
-          department: 'Procurement',
+          jobTitle: 'Head of Premises & Corporate Real Estate',
+          department: 'Premises Management',
           whatsappPhone: '081188776611',
           email: 'budianto@bankcakra.co.id',
-          relationshipNotes: 'PIC pengadaan cabang prioritas',
+          relationshipNotes: 'Kontak renovasi cabang prioritas',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0017', 4, 'Kursi Santai (POÄNG)', 16, 3590000, 15, 84, 'Lunas', 'G', 'Priority Lounge Sudirman & Pondok Indah.'),
-        makeOrder(2, 'B2B-2026-0018', 6, 'Lemari Laci (ALEX)', 22, 1999000, 12, 24, 'Lunas', 'G', 'Laci arsip nasabah cabang utama.'),
+        makeOrder(1, 'B2B-2026-0017', 3, 'Konsultansi & Fit-Out Kantor Korporat', 2, 38500000, 12, 84, 'Lunas', 'C', 'Priority Lounge Sudirman & Pondok Indah.'),
+        makeOrder(2, 'B2B-2026-0018', 6, 'Audit Struktur, MEP & Bangunan Hijau', 1, 32000000, 10, 24, 'Lunas', 'C', 'Audit teknis gedung kantor wilayah.'),
       ],
     },
     {
@@ -1858,11 +1264,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'facility@lintaslog.id',
       npwp: '10.774.889.6-413.000',
       companySize: '201 - 500 Karyawan',
-      leadSource: 'Cold Outreach Sales',
-      interestedProduct: 'Meja Kerja (MICKE) & Rak Buku (BILLY)',
-      businessNeeds: 'Ruang kontrol logistik dan kantor operasional hub Cikarang.',
-      estimatedValueIdr: 74000000,
-      cooperationNotes: 'Pengiriman langsung ke area perkantoran hub Cikarang.',
+      leadSource: 'Cold Outreach Advisory',
+      interestedProduct: 'Masterplan Kawasan & Zoning Komersial',
+      businessNeeds: 'Optimalisasi tata letak gudang logistik modern & kantor hub Cikarang.',
+      estimatedValueIdr: 130000000,
+      cooperationNotes: 'Koordinasi langsung bersama tim teknik kawasan MM2100.',
       assignedStaff: 'A',
       prospectStatus: 'Approved',
       initialCommunicationNote: 'Disetujui oleh GM Operasional Cikarang.',
@@ -1878,25 +1284,25 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 11,
           fullName: 'Teguh Santosa',
-          jobTitle: 'Facility Supervisor',
+          jobTitle: 'Facility & Property Manager',
           department: 'Facility',
           whatsappPhone: '081322114455',
           email: 'teguh@lintaslog.id',
-          relationshipNotes: 'PIC pengiriman barang di hub Cikarang',
+          relationshipNotes: 'Kontak pengembangan hub Cikarang',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0019', 5, 'Meja Kerja (MICKE)', 18, 1799000, 10, 42, 'Lunas', 'A', 'Meja operator shift control tower.'),
-        makeOrder(2, 'B2B-2026-0020', 1, 'Rak Buku (BILLY)', 14, 1104150, 10, 10, 'Lunas', 'A', 'Rak dokumen manifest pengiriman.'),
+        makeOrder(1, 'B2B-2026-0019', 2, 'Masterplan Kawasan & Zoning Komersial', 1, 65000000, 10, 42, 'Lunas', 'A', 'Masterplan sirkulasi truk & gudang MM2100.'),
+        makeOrder(2, 'B2B-2026-0020', 3, 'Konsultansi & Fit-Out Kantor Korporat', 1, 38500000, 10, 10, 'Lunas', 'A', 'Desain ruang control tower operasional.'),
       ],
     },
     {
       id: 11,
       ptName: 'PT Karya Baja Presisi',
-      brandName: 'Karya Auto Components',
-      industry: 'Manufaktur & Otomotif',
+      brandName: 'Karya Industrial Estate',
+      industry: 'Manufaktur & Kawasan Industri',
       address: 'Kawasan Industri KIIC Lot K-8, Karawang',
       city: 'Karawang',
       country: 'Indonesia',
@@ -1905,45 +1311,45 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'purchasing@karyabaja.co.id',
       npwp: '11.885.990.7-408.000',
       companySize: '> 500 Karyawan',
-      leadSource: 'IKEA for Business Website',
-      interestedProduct: 'Meja Kerja (MICKE) & Lampu Meja (RANARP)',
-      businessNeeds: 'Renovasi ruang engineering CAD & ruang meeting pabrik Karawang.',
-      estimatedValueIdr: 82000000,
-      cooperationNotes: 'PO resmi per kuartal.',
-      assignedStaff: 'G',
+      leadSource: 'Portal Ruangrupa Properti',
+      interestedProduct: 'Audit Struktur, MEP & Bangunan Hijau, Masterplan Kawasan & Zoning Komersial',
+      businessNeeds: 'Audit bangunan industri & penataan kantor teknik di kawasan KIIC Karawang.',
+      estimatedValueIdr: 110000000,
+      cooperationNotes: 'PO resmi per kuartal untuk asesmen fasilitas.',
+      assignedStaff: 'F',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Fokus meja tahan lama dan pencahayaan kerja.',
+      initialCommunicationNote: 'Fokus sertifikasi kelaikan bangunan (SLF) dan efisiensi energi.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(72),
       approvedAtMs: nowMs - 72 * dayMs,
       convertedAt: fmtIdDate(nowMs - 72 * dayMs),
-      convertedBy: 'G',
+      convertedBy: 'F',
       createdAt: fmtIdDate(nowMs - 85 * dayMs),
       createdAtMs: nowMs - 85 * dayMs,
       pics: [
         {
           id: 12,
           fullName: 'Wahyu Nugroho',
-          jobTitle: 'Purchasing Manager',
-          department: 'Procurement',
+          jobTitle: 'Plant Facility Director',
+          department: 'Procurement & Engineering',
           whatsappPhone: '081566778899',
           email: 'wahyu@karyabaja.co.id',
-          relationshipNotes: 'PIC pengadaan barang non-produksi',
+          relationshipNotes: 'Kontak kepatuhan bangunan & fasilitas pabrik',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0021', 5, 'Meja Kerja (MICKE)', 22, 1799000, 12, 60, 'Lunas', 'G', 'Ruang tim QC & CAD Engineering.'),
-        makeOrder(2, 'B2B-2026-0022', 7, 'Lampu Meja (RANARP)', 30, 499000, 10, 18, 'Lunas', 'G', 'Lampu inspeksi meja kerja.'),
+        makeOrder(1, 'B2B-2026-0021', 6, 'Audit Struktur, MEP & Bangunan Hijau', 2, 32000000, 12, 60, 'Lunas', 'F', 'Audit struktur & SLF gedung produksi.'),
+        makeOrder(2, 'B2B-2026-0022', 3, 'Konsultansi & Fit-Out Kantor Korporat', 1, 38500000, 10, 18, 'Lunas', 'F', 'Tata ruang kantor R&D Karawang.'),
       ],
     },
     {
       id: 12,
       ptName: 'PT Visual Kreasi Studio',
-      brandName: 'VisiKrea Agency',
-      industry: 'Agensi Kreatif & Media',
+      brandName: 'VisiKrea Compound',
+      industry: 'Properti Kreatif & Media',
       address: 'Jl. Kemang Timur No. 32',
       city: 'Jakarta Selatan',
       country: 'Indonesia',
@@ -1952,20 +1358,20 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'studio@visikrea.studio',
       npwp: '12.996.101.8-014.000',
       companySize: '11 - 50 Karyawan',
-      leadSource: 'Instagram IKEA Indonesia',
-      interestedProduct: 'Kursi Santai (POÄNG), Meja Kopi (LACK) & Lemari Laci (ALEX)',
-      businessNeeds: 'Area brainstorming kreatif dan ruang editing video.',
-      estimatedValueIdr: 64000000,
-      cooperationNotes: 'Studio membutuhkan furnitur putih & kayu birch.',
-      assignedStaff: 'A',
+      leadSource: 'Portofolio Arsitektur Ruangrupa',
+      interestedProduct: 'Konsultansi & Fit-Out Kantor Korporat',
+      businessNeeds: 'Transformasi bangunan ruko 4 lantai menjadi compound studio kreatif Kemang.',
+      estimatedValueIdr: 72000000,
+      cooperationNotes: 'Mengutamakan pencahayaan alami dan elemen batu travertine serta oak.',
+      assignedStaff: 'G',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Order cepat via konsultasi online.',
+      initialCommunicationNote: 'Kontrak cepat setelah sesi kurasi moodboard.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(90),
       approvedAtMs: nowMs - 90 * dayMs,
       convertedAt: fmtIdDate(nowMs - 90 * dayMs),
-      convertedBy: 'A',
+      convertedBy: 'G',
       createdAt: fmtIdDate(nowMs - 98 * dayMs),
       createdAtMs: nowMs - 98 * dayMs,
       pics: [
@@ -1976,21 +1382,21 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
           department: 'Creative',
           whatsappPhone: '081277889911',
           email: 'fajar@visikrea.studio',
-          relationshipNotes: 'Memilih konsep desain studio',
+          relationshipNotes: 'Memilih konsep arsitektural studio',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0023', 6, 'Lemari Laci (ALEX)', 12, 1999000, 10, 80, 'Lunas', 'A', 'Meja penyimpanan peralatan kamera.'),
-        makeOrder(2, 'B2B-2026-0024', 4, 'Kursi Santai (POÄNG)', 8, 3590000, 10, 29, 'Lunas', 'A', 'Pojok brainstorming tim kreatif.'),
+        makeOrder(1, 'B2B-2026-0023', 3, 'Konsultansi & Fit-Out Kantor Korporat', 1, 38500000, 10, 80, 'Lunas', 'G', 'Desain interior & akustik studio produksi.'),
+        makeOrder(2, 'B2B-2026-0024', 5, 'Retainer Manajemen Aset & Okupansi', 1, 28000000, 10, 29, 'Lunas', 'G', 'Kurasi tenant retail lantai dasar.'),
       ],
     },
     {
       id: 13,
       ptName: 'PT Ruang Kolaborasi Jakarta',
-      brandName: 'KolabSpace Hub',
-      industry: 'Coworking & Komunitas',
+      brandName: 'KolabSpace Properties',
+      industry: 'Coworking & Komersial',
       address: 'Jl. Menteng Raya No. 29',
       city: 'Jakarta Pusat',
       country: 'Indonesia',
@@ -1999,46 +1405,46 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'hello@kolabspace.id',
       npwp: '13.107.212.9-071.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'Pameran Interior & Properti',
-      interestedProduct: 'Meja Kerja (MICKE), Rak Buku (BILLY) & Meja Kopi (LACK)',
-      businessNeeds: 'Pembukaan 3 lokasi coworking baru di Menteng, Blok M, dan Tebet.',
-      estimatedValueIdr: 155000000,
-      cooperationNotes: 'Diskon korporat 12% aktif.',
-      assignedStaff: 'A',
+      leadSource: 'Forum Investasi Properti',
+      interestedProduct: 'Studi Kelayakan & Valuasi Komersial, Konsultansi & Fit-Out Kantor Korporat',
+      businessNeeds: 'Akuisisi & desain 3 gedung coworking baru di Menteng, Blok M, dan Tebet.',
+      estimatedValueIdr: 175000000,
+      cooperationNotes: 'Retainer korporat 12% aktif.',
+      assignedStaff: 'C',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Mitra strategis coworking Jakarta.',
+      initialCommunicationNote: 'Mitra strategis pengembangan properti ruang kerja Jakarta.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(130),
       approvedAtMs: nowMs - 130 * dayMs,
       convertedAt: fmtIdDate(nowMs - 130 * dayMs),
-      convertedBy: 'A',
+      convertedBy: 'C',
       createdAt: fmtIdDate(nowMs - 140 * dayMs),
       createdAtMs: nowMs - 140 * dayMs,
       pics: [
         {
           id: 14,
           fullName: 'Nadia Putri',
-          jobTitle: 'Head of Community & Space',
-          department: 'Operations',
+          jobTitle: 'Head of Real Estate & Space',
+          department: 'Expansion',
           whatsappPhone: '081388991100',
           email: 'nadia@kolabspace.id',
-          relationshipNotes: 'PIC pembukaan lokasi baru',
+          relationshipNotes: 'Kontak ekspansi gedung baru',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0025', 5, 'Meja Kerja (MICKE)', 25, 1799000, 12, 120, 'Lunas', 'A', 'Lokasi Menteng Raya.'),
-        makeOrder(2, 'B2B-2026-0026', 1, 'Rak Buku (BILLY)', 30, 1104150, 12, 66, 'Lunas', 'A', 'Perpustakaan member Blok M.'),
-        makeOrder(3, 'B2B-2026-0027', 2, 'Meja Kopi (LACK)', 25, 799000, 12, 8, 'Lunas', 'A', 'Lounge area Tebet.'),
+        makeOrder(1, 'B2B-2026-0025', 1, 'Studi Kelayakan & Valuasi Komersial', 1, 45000000, 12, 120, 'Lunas', 'C', 'Valuasi gedung heritage Menteng Raya.'),
+        makeOrder(2, 'B2B-2026-0026', 3, 'Konsultansi & Fit-Out Kantor Korporat', 2, 38500000, 12, 66, 'Lunas', 'C', 'Konsep ruang member Blok M & Tebet.'),
+        makeOrder(3, 'B2B-2026-0027', 5, 'Retainer Manajemen Aset & Okupansi', 1, 28000000, 12, 8, 'Lunas', 'C', 'Review kontrak sewa jangka panjang.'),
       ],
     },
     {
       id: 14,
       ptName: 'PT Energi Surya Khatulistiwa',
-      brandName: 'SuryaGreen Power',
-      industry: 'Energi & Pertambangan',
+      brandName: 'SuryaGreen Tower',
+      industry: 'Energi & Gedung Berkelanjutan',
       address: 'Gedung Energy Lt. 15, SCBD',
       city: 'Jakarta Selatan',
       country: 'Indonesia',
@@ -2047,14 +1453,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'procurement@suryagreen.co.id',
       npwp: '14.218.323.0-054.000',
       companySize: '201 - 500 Karyawan',
-      leadSource: 'Cold Outreach Sales',
-      interestedProduct: 'Meja Kerja (MICKE) & Lemari Laci (ALEX)',
-      businessNeeds: 'Furnishing kantor proyek energi terbarukan di Jakarta & Balikpapan.',
+      leadSource: 'Cold Outreach Advisory',
+      interestedProduct: 'Audit Struktur, MEP & Bangunan Hijau',
+      businessNeeds: 'Sertifikasi Green Building dan retrofitting energi kantor SCBD.',
       estimatedValueIdr: 95000000,
-      cooperationNotes: 'Menunggu persetujuan anggaran Q1.',
-      assignedStaff: 'G',
+      cooperationNotes: 'Menunggu persetujuan anggaran Q1 komite investasi.',
+      assignedStaff: 'F',
       prospectStatus: 'Interested',
-      initialCommunicationNote: 'Tertarik dengan produk bersertifikasi kayu berkelanjutan IKEA.',
+      initialCommunicationNote: 'Tertarik dengan metodologi audit efisiensi energi Ruangrupa Properti.',
       isCustomer: false,
       isArchived: false,
       createdAt: fmtIdDate(nowMs - 18 * dayMs),
@@ -2063,11 +1469,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 15,
           fullName: 'Rizal Hakim',
-          jobTitle: 'Corporate Affairs Lead',
+          jobTitle: 'Corporate Real Estate Lead',
           department: 'Corporate',
           whatsappPhone: '081266554433',
           email: 'rizal@suryagreen.co.id',
-          relationshipNotes: 'Menekankan standar keberlanjutan furnitur',
+          relationshipNotes: 'Menekankan standar bangunan hijau & ESG',
           isPrimary: true,
         },
       ],
@@ -2076,8 +1482,8 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
     {
       id: 15,
       ptName: 'PT Jaringan Prima Telekom',
-      brandName: 'PrimaTel Indonesia',
-      industry: 'Telekomunikasi',
+      brandName: 'PrimaTel Data Campus',
+      industry: 'Telekomunikasi & Infrastruktur',
       address: 'Jl. Gatot Subroto Kav. 38',
       city: 'Jakarta Selatan',
       country: 'Indonesia',
@@ -2086,45 +1492,45 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'workspace@primatel.id',
       npwp: '15.329.434.1-063.000',
       companySize: '> 500 Karyawan',
-      leadSource: 'IKEA for Business Website',
-      interestedProduct: 'Meja Kerja (MICKE) & Lampu Meja (RANARP)',
-      businessNeeds: 'Pengadaan area NOC (Network Operations Center) 24/7.',
-      estimatedValueIdr: 88000000,
-      cooperationNotes: 'Garansi perangkat kerja & pengiriman tepat waktu.',
-      assignedStaff: 'A',
+      leadSource: 'Portal Ruangrupa Properti',
+      interestedProduct: 'Audit Struktur, MEP & Bangunan Hijau, Konsultansi & Fit-Out Kantor Korporat',
+      businessNeeds: 'Due diligence bangunan untuk fasilitas NOC & kantor regional Gatot Subroto.',
+      estimatedValueIdr: 112000000,
+      cooperationNotes: 'Standar redundansi kelistrikan & ketahanan struktur.',
+      assignedStaff: 'F',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Sudah melakukan 2 batch pengadaan NOC.',
+      initialCommunicationNote: 'Sudah menyelesaikan 2 fase audit & tata ruang NOC.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(50),
       approvedAtMs: nowMs - 50 * dayMs,
       convertedAt: fmtIdDate(nowMs - 50 * dayMs),
-      convertedBy: 'A',
+      convertedBy: 'F',
       createdAt: fmtIdDate(nowMs - 65 * dayMs),
       createdAtMs: nowMs - 65 * dayMs,
       pics: [
         {
           id: 16,
           fullName: 'Aditya Mahendra',
-          jobTitle: 'NOC Infrastructure Mgr',
+          jobTitle: 'Infrastructure & Property Mgr',
           department: 'Engineering',
           whatsappPhone: '081155443322',
           email: 'aditya@primatel.id',
-          relationshipNotes: 'PIC pengadaan fasilitas NOC',
+          relationshipNotes: 'Kontak due diligence gedung infrastruktur',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0028', 5, 'Meja Kerja (MICKE)', 20, 1799000, 12, 40, 'Lunas', 'A', 'Workstation NOC shift malam.'),
-        makeOrder(2, 'B2B-2026-0029', 7, 'Lampu Meja (RANARP)', 24, 499000, 10, 11, 'Lunas', 'A', 'Lampu fokus operator NOC.'),
+        makeOrder(1, 'B2B-2026-0028', 6, 'Audit Struktur, MEP & Bangunan Hijau', 2, 32000000, 12, 40, 'Lunas', 'F', 'Due diligence struktur lantai data & MEP.'),
+        makeOrder(2, 'B2B-2026-0029', 3, 'Konsultansi & Fit-Out Kantor Korporat', 1, 38500000, 10, 11, 'Lunas', 'F', 'Desain ruang operasi NOC 24/7.'),
       ],
     },
     {
       id: 16,
       ptName: 'PT Biofarma Medika Utama',
-      brandName: 'BioMed Lab Nusantara',
-      industry: 'Farmasi & Laboratorium',
+      brandName: 'BioMed Science Park',
+      industry: 'Farmasi & Riset',
       address: 'Jl. Pasteur No. 41',
       city: 'Bandung',
       country: 'Indonesia',
@@ -2134,13 +1540,13 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       npwp: '16.430.545.2-423.000',
       companySize: '201 - 500 Karyawan',
       leadSource: 'Referensi / Referral',
-      interestedProduct: 'Lemari Laci (ALEX) & Rak Buku (BILLY)',
-      businessNeeds: 'Penyimpanan arsip dokumen uji klinis dan ruang administrasi lab.',
-      estimatedValueIdr: 58000000,
-      cooperationNotes: 'Sedang tahap verifikasi dokumen vendor.',
-      assignedStaff: 'G',
+      interestedProduct: 'Masterplan Kawasan & Zoning Komersial',
+      businessNeeds: 'Penataan ulang zoning gedung riset dan kantor administrasi Bandung.',
+      estimatedValueIdr: 82000000,
+      cooperationNotes: 'Sedang tahap verifikasi dokumen konsultan.',
+      assignedStaff: 'S',
       prospectStatus: 'Contacted',
-      initialCommunicationNote: 'Sudah dijadwalkan survei ruang arsip Bandung.',
+      initialCommunicationNote: 'Sudah dijadwalkan survei tapak kawasan Pasteur Bandung.',
       isCustomer: false,
       isArchived: false,
       createdAt: fmtIdDate(nowMs - 15 * dayMs),
@@ -2149,11 +1555,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 17,
           fullName: 'Lestari Dewi',
-          jobTitle: 'Lab Admin Lead',
+          jobTitle: 'Facility Planning Lead',
           department: 'Administration',
           whatsappPhone: '081344556622',
           email: 'lestari@biomedlab.id',
-          relationshipNotes: 'PIC penataan arsip dokumen klinis',
+          relationshipNotes: 'Kontak perencanaan fasilitas Bandung',
           isPrimary: true,
         },
       ],
@@ -2162,8 +1568,8 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
     {
       id: 17,
       ptName: 'CV Panggung Karya Indonesia',
-      brandName: 'KaryaEvent & MICE',
-      industry: 'Event Organizer & MICE',
+      brandName: 'KaryaEvent & MICE Venue',
+      industry: 'Konvensi & Properti Venue',
       address: 'Jl. BSD Boulevard Barat No. 8',
       city: 'Tangerang',
       country: 'Indonesia',
@@ -2172,38 +1578,38 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'prod@karyaevent.id',
       npwp: '17.541.656.3-451.000',
       companySize: '11 - 50 Karyawan',
-      leadSource: 'IKEA for Business Website',
-      interestedProduct: 'Kursi Santai (POÄNG) & Meja Kopi (LACK)',
-      businessNeeds: 'Properti VIP lounge booth pameran ICE BSD & JCC Senayan.',
-      estimatedValueIdr: 72000000,
-      cooperationNotes: 'Sering memesan paket meja dan kursi lounge pameran.',
-      assignedStaff: 'A',
+      leadSource: 'Portal Ruangrupa Properti',
+      interestedProduct: 'Desain Show Unit & Marketing Gallery',
+      businessNeeds: 'Desain paviliun marketing gallery dan ruang pamer konvensi di BSD.',
+      estimatedValueIdr: 84000000,
+      cooperationNotes: 'Menyukai estetika paviliun tropis modern bernuansa cream & oak.',
+      assignedStaff: 'C',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Pelanggan tetap sektor pameran dan MICE.',
+      initialCommunicationNote: 'Klien tetap untuk pengembangan venue komersial.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(68),
       approvedAtMs: nowMs - 68 * dayMs,
       convertedAt: fmtIdDate(nowMs - 68 * dayMs),
-      convertedBy: 'A',
+      convertedBy: 'C',
       createdAt: fmtIdDate(nowMs - 80 * dayMs),
       createdAtMs: nowMs - 80 * dayMs,
       pics: [
         {
           id: 18,
           fullName: 'Yoga Pratama',
-          jobTitle: 'Production Director',
-          department: 'Production',
+          jobTitle: 'Venue Development Director',
+          department: 'Development',
           whatsappPhone: '081211998877',
           email: 'yoga@karyaevent.id',
-          relationshipNotes: 'Koordinator logistik pameran ICE BSD',
+          relationshipNotes: 'Koordinator desain paviliun pameran ICE BSD',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0030', 4, 'Kursi Santai (POÄNG)', 10, 3590000, 10, 56, 'Lunas', 'A', 'Lounge VIP pameran teknologi ICE BSD.'),
-        makeOrder(2, 'B2B-2026-0031', 2, 'Meja Kopi (LACK)', 25, 799000, 10, 13, 'Lunas', 'A', 'Meja registrasi & lounge speaker JCC.'),
+        makeOrder(1, 'B2B-2026-0030', 7, 'Desain Show Unit & Marketing Gallery', 1, 42000000, 10, 56, 'Lunas', 'C', 'Marketing gallery kawasan pameran BSD.'),
+        makeOrder(2, 'B2B-2026-0031', 5, 'Retainer Manajemen Aset & Okupansi', 1, 28000000, 10, 13, 'Lunas', 'C', 'Strategi utilisasi venue korporat.'),
       ],
     },
     {
@@ -2219,14 +1625,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'resort@pesonabahari.com',
       npwp: '18.652.767.4-906.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'Pameran Interior & Properti',
-      interestedProduct: 'Tempat Tidur (MALM), Kursi Santai (POÄNG) & Lampu Meja (RANARP)',
-      businessNeeds: 'Furnishing 16 villa baru kawasan Canggu dan Uluwatu.',
-      estimatedValueIdr: 185000000,
-      cooperationNotes: 'Pengiriman terkoordinasi via IKEA Bali distribution center.',
+      leadSource: 'Forum Investasi Properti',
+      interestedProduct: 'Masterplan Kawasan & Zoning Komersial, Konsep Interior & Lobby Hotel / Resort',
+      businessNeeds: 'Masterplan klaster 16 vila tepi pantai & konsep interior travertine-oak di Canggu dan Uluwatu.',
+      estimatedValueIdr: 235000000,
+      cooperationNotes: 'Pendampingan arsitektur bertahap per fase konstruksi vila.',
       assignedStaff: 'G',
       prospectStatus: 'Approved',
-      initialCommunicationNote: 'Order bertahap sesuai penyelesaian blok villa.',
+      initialCommunicationNote: 'Moodboard warna alami pantai & travertine disetujui pemilik resor.',
       isCustomer: true,
       isArchived: false,
       approvedAt: isoAt(110),
@@ -2239,26 +1645,26 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 19,
           fullName: 'Made Wirawan',
-          jobTitle: 'Resort General Manager',
+          jobTitle: 'Resort Development Director',
           department: 'Management',
           whatsappPhone: '081899007766',
           email: 'made@pesonabahari.com',
-          relationshipNotes: 'PIC kontrak pengadaan villa Bali',
+          relationshipNotes: 'Kontak kontrak masterplan & interior resor Bali',
           isPrimary: true,
         },
       ],
       activities: [],
       orders: [
-        makeOrder(1, 'B2B-2026-0032', 3, 'Tempat Tidur (MALM)', 16, 3999000, 12, 95, 'Lunas', 'G', 'Villa Canggu tahap 1.'),
-        makeOrder(2, 'B2B-2026-0033', 4, 'Kursi Santai (POÄNG)', 14, 3590000, 15, 44, 'Lunas', 'G', 'Veranda & reading nook villa.'),
-        makeOrder(3, 'B2B-2026-0034', 7, 'Lampu Meja (RANARP)', 32, 499000, 10, 6, 'Termin B2B', 'G', 'Lampu kamar tidur blok Uluwatu.'),
+        makeOrder(1, 'B2B-2026-0032', 2, 'Masterplan Kawasan & Zoning Komersial', 1, 65000000, 12, 95, 'Lunas', 'G', 'Masterplan klaster vila Canggu.'),
+        makeOrder(2, 'B2B-2026-0033', 4, 'Konsep Interior & Lobby Hotel / Resort', 2, 52000000, 15, 44, 'Lunas', 'G', 'Konsep interior lobby & beach club.'),
+        makeOrder(3, 'B2B-2026-0034', 7, 'Desain Show Unit & Marketing Gallery', 1, 42000000, 10, 6, 'Termin', 'G', 'Villa show unit Uluwatu.'),
       ],
     },
     {
       id: 19,
       ptName: 'PT Agro Makmur Sejati',
-      brandName: 'AgroMart Indonesia',
-      industry: 'Agribisnis & Pangan',
+      brandName: 'AgroMart Logistics Park',
+      industry: 'Agribisnis & Kawasan Distribusi',
       address: 'Jl. Pajajaran No. 77',
       city: 'Bogor',
       country: 'Indonesia',
@@ -2267,14 +1673,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'kantor@agromakmur.co.id',
       npwp: '19.763.878.5-404.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'Cold Outreach Sales',
-      interestedProduct: 'Meja Kerja (MICKE) & Rak Buku (BILLY)',
-      businessNeeds: 'Penataan kantor pusat distribusi agribisnis di Bogor.',
-      estimatedValueIdr: 48000000,
-      cooperationNotes: 'Prospek awal butuh penawaran harga paket 15 meja.',
+      leadSource: 'Cold Outreach Advisory',
+      interestedProduct: 'Studi Kelayakan & Valuasi Komersial',
+      businessNeeds: 'Studi kelayakan ekspansi lahan pusat distribusi agribisnis terpadu di Bogor.',
+      estimatedValueIdr: 55000000,
+      cooperationNotes: 'Prospek awal membutuhkan proposal cakupan valuasi & HBU.',
       assignedStaff: 'A',
       prospectStatus: 'New Lead',
-      initialCommunicationNote: 'Lead masuk dari formulir IKEA for Business.',
+      initialCommunicationNote: 'Lead masuk dari formulir konsultansi Ruangrupa Properti.',
       isCustomer: false,
       isArchived: false,
       createdAt: fmtIdDate(nowMs - 5 * dayMs),
@@ -2283,11 +1689,11 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 20,
           fullName: 'Haryanto Kusumo',
-          jobTitle: 'Head of Admin',
+          jobTitle: 'Head of Corporate Assets',
           department: 'General Affairs',
           whatsappPhone: '081522334466',
           email: 'haryanto@agromakmur.co.id',
-          relationshipNotes: 'Kontak awal pengadaan kantor Bogor',
+          relationshipNotes: 'Kontak awal studi lahan Bogor',
           isPrimary: true,
         },
       ],
@@ -2296,7 +1702,7 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
     {
       id: 20,
       ptName: 'Lembaga Inkubasi Bisnis Daerah',
-      brandName: 'UMKM Creative Center',
+      brandName: 'UMKM Creative Hub Yogyakarta',
       industry: 'Pemerintahan & Layanan Publik',
       address: 'Jl. Merdeka Selatan No. 19',
       city: 'Yogyakarta',
@@ -2306,14 +1712,14 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
       companyEmail: 'layanan@umkmcenter-yogya.go.id',
       npwp: '20.874.989.6-541.000',
       companySize: '51 - 200 Karyawan',
-      leadSource: 'Pameran Interior & Properti',
-      interestedProduct: 'Rak Buku (BILLY), Meja Kerja (MICKE) & Meja Kopi (LACK)',
-      businessNeeds: 'Ruang pelatihan UMKM dan galeri produk lokal Yogyakarta.',
-      estimatedValueIdr: 105000000,
-      cooperationNotes: 'Follow-up jadwal presentasi katalog e-procurement.',
-      assignedStaff: 'G',
+      leadSource: 'Forum Investasi Properti',
+      interestedProduct: 'Desain Show Unit & Marketing Gallery, Konsultansi & Fit-Out Kantor Korporat',
+      businessNeeds: 'Revitalisasi gedung galeri kurasi produk lokal dan ruang pelatihan bisnis Yogyakarta.',
+      estimatedValueIdr: 98000000,
+      cooperationNotes: 'Follow-up jadwal paparan portofolio di e-procurement daerah.',
+      assignedStaff: 'S',
       prospectStatus: 'Follow-up',
-      initialCommunicationNote: 'Menunggu konfirmasi jadwal presentasi tim IKEA Yogyakarta.',
+      initialCommunicationNote: 'Menunggu konfirmasi jadwal presentasi tim konsultan Yogyakarta.',
       isCustomer: false,
       isArchived: false,
       createdAt: fmtIdDate(nowMs - 12 * dayMs),
@@ -2322,17 +1728,28 @@ export function buildExpandedB2bCompanies(nowMs: number = Date.now()): ServerB2b
         {
           id: 21,
           fullName: 'Sri Mulyaniati',
-          jobTitle: 'Koordinator Program UMKM',
+          jobTitle: 'Koordinator Program Gedung & Fasilitas',
           department: 'Program Publik',
           whatsappPhone: '081399112244',
           email: 'sri@umkmcenter-yogya.go.id',
-          relationshipNotes: 'PIC pengadaan fasilitas inkubator',
+          relationshipNotes: 'Kontak pengembangan gedung inkubator',
           isPrimary: true,
         },
       ],
       activities: [],
     },
-  ];
+  ].map((comp) => {
+    const c = comp as ServerB2bCompany;
+    const inferredSource = inferCustomerSourceFromLeadSource(c.leadSource);
+    return {
+      ...c,
+      province: c.province || inferProvinceFromCity(c.city),
+      customerSource: c.customerSource || inferredSource,
+      firstTouchAttribution: c.firstTouchAttribution || inferredSource,
+      lastTouchAttribution: c.lastTouchAttribution || inferredSource,
+      sourceHistory: c.sourceHistory || [],
+    };
+  });
 }
 
 function isoDateFromOffset(nowMs: number, offsetDays: number): string {
@@ -2388,32 +1805,32 @@ export function buildExpandedWorkSchedules(
           companyIdx: 0,
           offsetDays: -4,
           dueTime: '14:00',
-          activityTitle: 'Pengajuan Pertemuan',
-          notes: 'Konfirmasi pertemuan presentasi layout ruang direksi lantai 4.',
+          activityTitle: 'Presentasi Valuasi & Konsep Kantor',
+          notes: 'Paparan hasil efisiensi lantai dan timeline fit-out gedung 6 lantai Alam Sutera.',
           done: false,
         },
         {
           companyIdx: 4,
           offsetDays: -1,
           dueTime: '16:30',
-          activityTitle: 'Kirim Revisi Penawaran',
-          notes: 'Kirim ulang quotation paket 40 unit meja MICKE + laci ALEX.',
+          activityTitle: 'Kirim Revisi Proposal Advisory',
+          notes: 'Kirim ulang penawaran konsultansi ekspansi ruang kerja lantai 19.',
           done: false,
         },
         {
           companyIdx: 1,
           offsetDays: 0,
           dueTime: '17:00',
-          activityTitle: 'Pengajuan Pertemuan',
-          notes: 'Meeting persetujuan akhir katalog apartemen Tower B hari ini.',
+          activityTitle: 'Review Kontrak Retainer Aset',
+          notes: 'Finalisasi kesepakatan retainer okupansi area komersial Tower B.',
           done: false,
         },
         {
-          companyIdx: 3,
+          companyIdx: 9,
           offsetDays: -6,
           dueTime: '15:00',
-          activityTitle: 'Survey Lokasi Kantor',
-          notes: 'Pengukuran ulang area coworking & ruang rapat.',
+          activityTitle: 'Survey Tapak Kawasan Logistik',
+          notes: 'Pengukuran ulang sirkulasi truk dan tata massa gedung MM2100.',
           done: true,
         },
       ],
@@ -2425,32 +1842,32 @@ export function buildExpandedWorkSchedules(
           companyIdx: 5,
           offsetDays: -3,
           dueTime: '11:30',
-          activityTitle: 'Konfirmasi Sampel Material',
-          notes: 'Pastikan sampel kain & veneer kursi POÄNG diterima tim klinik.',
+          activityTitle: 'Konfirmasi Moodboard Material VIP',
+          notes: 'Pastikan sampel travertine, oak, dan kain akustik diterima direksi RS.',
           done: false,
         },
         {
           companyIdx: 6,
           offsetDays: 0,
           dueTime: '16:00',
-          activityTitle: 'Pengajuan Pertemuan',
-          notes: 'Pertemuan koordinasi penataan area duduk cafe cabang baru.',
+          activityTitle: 'Evaluasi Lokasi Flagship Baru',
+          notes: 'Pertemuan koordinasi kelayakan properti dan trafik area Senopati.',
           done: false,
         },
         {
-          companyIdx: 7,
+          companyIdx: 15,
           offsetDays: -5,
           dueTime: '15:30',
-          activityTitle: 'Follow-up Perakitan',
-          notes: 'Cek jadwal teknisi perakitan gelombang 2 dengan pengelola gedung.',
+          activityTitle: 'Kick-Off Survey Kawasan Bandung',
+          notes: 'Koordinasi izin survei gedung riset & kantor administrasi Pasteur.',
           done: true,
         },
         {
-          companyIdx: 8,
+          companyIdx: 19,
           offsetDays: 2,
           dueTime: '17:00',
-          activityTitle: 'Review Garansi Furnitur',
-          notes: 'Jadwal pengecekan purna jual ruang kelas & perpustakaan.',
+          activityTitle: 'Paparan Portofolio Galeri UMKM',
+          notes: 'Presentasi konsep desain ruang pamer dan aula pelatihan Yogyakarta.',
           done: false,
         },
       ],
@@ -2459,35 +1876,35 @@ export function buildExpandedWorkSchedules(
       fullName: 'Karyawan C',
       items: [
         {
-          companyIdx: 9,
+          companyIdx: 7,
           offsetDays: -2,
           dueTime: '13:00',
-          activityTitle: 'Follow-up Persetujuan PO',
-          notes: 'Follow-up tanda tangan PO rak penyimpanan & loker gudang logistik.',
+          activityTitle: 'Follow-up Persetujuan Tenant Mix',
+          notes: 'Follow-up tanda tangan adendum retainer leasing lantai 1-3 Thamrin.',
           done: false,
         },
         {
-          companyIdx: 10,
+          companyIdx: 8,
           offsetDays: 0,
           dueTime: '15:30',
-          activityTitle: 'Presentasi Katalog Showroom',
-          notes: 'Ajukan paket furnitur ruang meeting & resepsionis proyek baru.',
+          activityTitle: 'Presentasi Desain Cabang Prioritas',
+          notes: 'Ajukan konsep lounge nasabah prioritas bernuansa cream & oak.',
           done: false,
-        },
-        {
-          companyIdx: 11,
-          offsetDays: -4,
-          dueTime: '17:00',
-          activityTitle: 'Kunjungan Awal Klien',
-          notes: 'Diskusi kebutuhan meja arsitek dan lampu kerja RANARP.',
-          done: true,
         },
         {
           companyIdx: 12,
+          offsetDays: -4,
+          dueTime: '17:00',
+          activityTitle: 'Valuasi Properti Blok M',
+          notes: 'Penyerahan laporan hasil studi kelayakan akuisisi gedung baru.',
+          done: true,
+        },
+        {
+          companyIdx: 16,
           offsetDays: 1,
           dueTime: '16:00',
-          activityTitle: 'Pengajuan Pertemuan',
-          notes: 'Jadwalkan pertemuan tim procurement farmasi terkait termin B2B.',
+          activityTitle: 'Review Jadwal Paviliun BSD',
+          notes: 'Sinkronisasi jadwal utilisasi marketing gallery kuartal berjalan.',
           done: false,
         },
       ],
@@ -2496,35 +1913,35 @@ export function buildExpandedWorkSchedules(
       fullName: 'Karyawan G',
       items: [
         {
-          companyIdx: 13,
+          companyIdx: 2,
           offsetDays: -5,
           dueTime: '16:00',
-          activityTitle: 'Koordinasi Slot Pengiriman',
-          notes: 'Sinkronisasi izin loading dock gerai retail bersama tim mall.',
+          activityTitle: 'Koordinasi Finishing Lobby Hotel',
+          notes: 'Finalisasi detail batu travertine lobby & pencahayaan lounge Senayan.',
           done: false,
         },
         {
-          companyIdx: 14,
+          companyIdx: 3,
           offsetDays: -1,
           dueTime: '12:00',
-          activityTitle: 'Pengajuan Pertemuan',
-          notes: 'Meeting teknis instalasi 50 unit rak arsip kantor pabrik.',
+          activityTitle: 'Klarifikasi Scope Masterplan Kampus',
+          notes: 'Meeting teknis cakupan zoning KDB/KLB bersama tim Surabaya.',
           done: false,
         },
         {
-          companyIdx: 15,
+          companyIdx: 17,
           offsetDays: 0,
           dueTime: '18:00',
-          activityTitle: 'Audit Kebutuhan Furnitur',
-          notes: 'Hitung ulang kebutuhan 30 meja kerja MICKE & lampu RANARP.',
+          activityTitle: 'Inspeksi Show Unit Vila Uluwatu',
+          notes: 'Pengecekan kesesuaian material moodboard dengan unit fisik vila.',
           done: false,
         },
         {
-          companyIdx: 16,
+          companyIdx: 11,
           offsetDays: -3,
           dueTime: '14:00',
-          activityTitle: 'Serah Terima Layout',
-          notes: 'Serahkan gambar final tata letak ruang kantor & pantry.',
+          activityTitle: 'Serah Terima Gambar Kerja Fit-Out',
+          notes: 'Serahkan paket gambar final tata letak compound studio Kemang.',
           done: true,
         },
       ],
@@ -2533,35 +1950,35 @@ export function buildExpandedWorkSchedules(
       fullName: 'Karyawan F',
       items: [
         {
-          companyIdx: 17,
+          companyIdx: 10,
           offsetDays: -3,
           dueTime: '10:30',
-          activityTitle: 'Cek Kualitas Perakitan',
-          notes: 'Inspeksi kualitas hasil pasang tempat tidur MALM & kursi POÄNG.',
+          activityTitle: 'Verifikasi Kelengkapan SLF Pabrik',
+          notes: 'Inspeksi dokumen audit struktur dan proteksi kebakaran KIIC Karawang.',
           done: false,
         },
         {
-          companyIdx: 2,
+          companyIdx: 13,
           offsetDays: 0,
           dueTime: '17:00',
-          activityTitle: 'Pengajuan Pertemuan',
-          notes: 'Pertemuan pra-instalasi 25 workstation tim IT & finance.',
+          activityTitle: 'Audit Efisiensi Energi SCBD',
+          notes: 'Presentasi awal temuan penghematan energi HVAC dan pencahayaan.',
           done: false,
         },
         {
-          companyIdx: 18,
+          companyIdx: 14,
           offsetDays: -2,
           dueTime: '15:00',
-          activityTitle: 'Kirim Proposal Awal',
-          notes: 'Kirim katalog harga grosir meja kerja untuk kantor Bogor.',
+          activityTitle: 'Laporan Due Diligence MEP NOC',
+          notes: 'Serahkan laporan hasil inspeksi daya cadangan & beban lantai data.',
           done: true,
         },
         {
-          companyIdx: 19,
+          companyIdx: 18,
           offsetDays: 3,
           dueTime: '16:00',
-          activityTitle: 'Presentasi E-Procurement',
-          notes: 'Presentasi kebutuhan ruang pelatihan UMKM Yogyakarta.',
+          activityTitle: 'Kajian Kelayakan Tapak Bogor',
+          notes: 'Jadwalkan survei awal kondisi lahan pusat distribusi agribisnis.',
           done: false,
         },
       ],
@@ -2573,7 +1990,6 @@ export function buildExpandedWorkSchedules(
   const safeCompanies = companies.length > 0 ? companies : [];
 
   for (const [picUsername, cfg] of Object.entries(staffTemplates)) {
-    // Shuffle slight day jitter per staff while preserving distinct past/today/upcoming slots
     for (const item of cfg.items) {
       const comp = safeCompanies[item.companyIdx % Math.max(1, safeCompanies.length)];
       if (!comp) continue;
@@ -2634,7 +2050,7 @@ export function syncOverdueWorkNotifications(
       if (existingNotif) {
         existingNotif.lateDurationLabel = lateLabel;
         existingNotif.isResolved = false;
-        existingNotif.title = `Jadwal Terlambat • PIC ${sched.picUsername}`;
+        existingNotif.title = `Jadwal Terlambat • Tim ${sched.picUsername}`;
         existingNotif.message = `${sched.picFullName} (${sched.picUsername}) melewati batas waktu "${sched.activityTitle}" untuk ${sched.ptName} (${lateLabel}).`;
       } else {
         byScheduleId.set(sched.id, {
@@ -2651,7 +2067,7 @@ export function syncOverdueWorkNotifications(
           dueTime: sched.dueTime,
           deadlineMs: sched.deadlineMs,
           lateDurationLabel: lateLabel,
-          title: `Jadwal Terlambat • PIC ${sched.picUsername}`,
+          title: `Jadwal Terlambat • Tim ${sched.picUsername}`,
           message: `${sched.picFullName} (${sched.picUsername}) melewati batas waktu "${sched.activityTitle}" untuk ${sched.ptName} (${lateLabel}).`,
           targetAudience: 'admin',
           isRead: false,
@@ -2669,5 +2085,3 @@ export function syncOverdueWorkNotifications(
     (a, b) => Number(a.isResolved) - Number(b.isResolved) || b.deadlineMs - a.deadlineMs
   );
 }
-
-

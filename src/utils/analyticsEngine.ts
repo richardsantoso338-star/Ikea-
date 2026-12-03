@@ -1,21 +1,19 @@
 import {
   B2bCompany,
-  B2cCustomer,
-  Complaint,
+  B2bCompanyOrder,
+  B2B_PROSPECT_STATUSES,
   MagnumCrmDatabase,
-  StoreOrder,
 } from '../types/crm';
 
 export type AnalyticsPeriod = 'all' | '7d' | '30d' | '1y' | 'custom';
 
 export type AnalyticsCategory =
-  | 'sales'
-  | 'customers'
-  | 'complaints'
-  | 'products'
-  | 'transactions'
+  | 'revenue'
+  | 'companies'
+  | 'packages'
+  | 'contracts'
   | 'activity'
-  | 'service';
+  | 'team';
 
 const MONTH_MAP: Record<string, number> = {
   jan: 0,
@@ -86,7 +84,6 @@ export function parseCrmDateMs(
     return nowMs;
   }
 
-  // ISO yyyy-mm-dd
   const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (isoMatch) {
     const dt = new Date(
@@ -100,7 +97,6 @@ export function parseCrmDateMs(
     if (!Number.isNaN(dt.getTime())) return dt.getTime();
   }
 
-  // Indonesian / English readable format: "25 Nov 2026, 10:15" or "12 Okt 2026"
   const textMatch = trimmed.match(
     /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:[,\s]+(\d{1,2})[:.](\d{2}))?/
   );
@@ -175,7 +171,7 @@ export function computePeriodRange(
     const s = new Date(minTs);
     s.setHours(0, 0, 0, 0);
     startMs = s.getTime();
-    rangeLabel = 'Semua Transaksi';
+    rangeLabel = 'Semua Kontrak';
   } else if (period === '7d') {
     const s = new Date(endMs);
     s.setDate(s.getDate() - 6);
@@ -252,30 +248,26 @@ export function computePeriodRange(
   return { startMs, endMs, prevStartMs, prevEndMs, buckets, rangeLabel };
 }
 
+export interface B2bContractEntry {
+  company: B2bCompany;
+  order: B2bCompanyOrder;
+  ms: number;
+}
+
 export interface SalesSeriesPoint {
   label: string;
   revenue: number;
   prevRevenue: number;
-  transactions: number;
-  itemsSold: number;
-  orders: StoreOrder[];
+  contractsCount: number;
+  unitsSold: number;
+  contracts: B2bContractEntry[];
 }
 
-export interface CustomerSeriesPoint {
+export interface CompanyGrowthPoint {
   label: string;
-  newCustomers: number;
-  cumulativeCustomers: number;
-  newB2c: number;
-  cumulativeB2c: number;
-  newB2b: number;
-}
-
-export interface ComplaintSeriesPoint {
-  label: string;
-  total: number;
-  resolved: number;
-  pending: number;
-  complaints: Complaint[];
+  newCompanies: number;
+  cumulativeCompanies: number;
+  newApproved: number;
 }
 
 export interface ProductPerformanceRow {
@@ -296,62 +288,48 @@ export interface SliceDetailItem {
   description: string;
 }
 
-export interface StaffPerformanceRow {
+export interface TeamSchedulePerformanceRow {
   staffId: string;
-  assignedCount: number;
-  resolvedCount: number;
-  openCount: number;
-  avgResolutionHours: number | null;
+  fullName: string;
+  totalSchedules: number;
+  completedSchedules: number;
+  overdueSchedules: number;
+  activitiesLogged: number;
 }
 
 export interface CrmAnalyticsSnapshot {
   rangeLabel: string;
   startMs: number;
   endMs: number;
-  // Core KPIs (strictly derived from real DB)
-  totalCustomersAll: number;
-  totalB2cCustomers: number;
-  totalB2bCustomers: number;
-  newCustomersInPeriod: number;
-  newB2cInPeriodCount: number;
-  activeCustomersCount: number;
-  activeB2cCustomersCount: number;
-  inactiveCustomersCount: number;
-  totalOrdersInPeriod: number;
-  paidOrdersInPeriod: number;
+  totalCompaniesAll: number;
+  approvedClientsCount: number;
+  prospectsCount: number;
+  newCompaniesInPeriod: number;
+  totalContractsInPeriod: number;
+  paidOrTerminContractsInPeriod: number;
+  pendingContractsInPeriod: number;
   totalUnitsSoldInPeriod: number;
   totalRevenueInPeriod: number;
+  totalGrossInPeriod: number;
+  totalDiscountSavedInPeriod: number;
   prevRevenueInPeriod: number;
   revenueDeltaPct: number | null;
-  totalComplaintsInPeriod: number;
-  unresolvedComplaintsInPeriod: number;
-  resolvedComplaintsInPeriod: number;
-  rejectedComplaintsInPeriod: number;
-  avgResolutionHours: number | null;
-  satisfactionAvg: number | null;
-  satisfactionSampleCount: number;
-  // Series & Charts
+  b2bPipelineValueIdr: number;
   salesSeries: SalesSeriesPoint[];
-  customerSeries: CustomerSeriesPoint[];
-  complaintSeries: ComplaintSeriesPoint[];
-  complaintCategorySlices: SliceDetailItem[];
-  complaintStatusSlices: SliceDetailItem[];
-  transactionStatusSlices: SliceDetailItem[];
-  paymentMethodSlices: SliceDetailItem[];
+  companySeries: CompanyGrowthPoint[];
+  prospectStageSlices: SliceDetailItem[];
+  contractStatusSlices: SliceDetailItem[];
+  industryDistributionSlices: SliceDetailItem[];
   topProducts: ProductPerformanceRow[];
-  purchaseFrequencyBuckets: { label: string; count: number; detail: string }[];
   activityMetrics: {
     totalActivities: number;
     completedFollowUps: number;
     pendingFollowUps: number;
-    repeatCustomersCount: number;
-    b2cActivitiesCount: number;
-    b2bActivitiesCount: number;
+    totalSchedules: number;
+    completedSchedules: number;
+    overdueSchedules: number;
   };
-  staffPerformance: StaffPerformanceRow[];
-  b2bPipelineValueIdr: number;
-  b2bConvertedCount: number;
-  b2bProspectsCount: number;
+  teamPerformance: TeamSchedulePerformanceRow[];
 }
 
 export function computeCrmAnalytics(
@@ -361,30 +339,26 @@ export function computeCrmAnalytics(
   customEnd: string
 ): CrmAnalyticsSnapshot {
   const nowMs = Date.now();
-  const activeB2bList = db.b2bCompanies.filter((c) => !c.isArchived);
+  const activeCompanies = db.b2bCompanies.filter((c) => !c.isArchived);
+  const approvedClients = activeCompanies.filter((c) => c.isCustomer);
+  const prospects = activeCompanies.filter((c) => !c.isCustomer);
 
-  const timedOrders = db.orders.map((o) => ({
-    order: o,
-    ms: parseCrmDateMs(o.createdAt, o.createdAtMs, nowMs),
-  }));
-  const timedB2c = db.b2cCustomers.map((c) => ({
-    customer: c,
-    ms: parseCrmDateMs(c.createdAt, c.createdAtMs, nowMs),
-  }));
-  const timedB2b = activeB2bList.map((c) => ({
+  const timedCompanies = activeCompanies.map((c) => ({
     company: c,
     ms: parseCrmDateMs(c.createdAt, c.createdAtMs, nowMs),
   }));
-  const timedComplaints = db.complaints.map((c) => ({
-    complaint: c,
-    ms: c.createdAtMs || parseCrmDateMs(c.createdAt, undefined, nowMs),
-  }));
+
+  const allContracts: B2bContractEntry[] = approvedClients.flatMap((comp) =>
+    (Array.isArray(comp.orders) ? comp.orders : []).map((ord) => ({
+      company: comp,
+      order: ord,
+      ms: parseCrmDateMs(ord.orderDate || ord.createdAt, ord.orderDateMs, nowMs),
+    }))
+  );
 
   const allMs = [
-    ...timedOrders.map((x) => x.ms),
-    ...timedB2c.map((x) => x.ms),
-    ...timedB2b.map((x) => x.ms),
-    ...timedComplaints.map((x) => x.ms),
+    ...allContracts.map((x) => x.ms),
+    ...timedCompanies.map((x) => x.ms),
   ];
   const earliestMs = allMs.length > 0 ? Math.min(...allMs) : undefined;
 
@@ -393,254 +367,159 @@ export function computeCrmAnalytics(
 
   const inRange = (ms: number) => ms >= startMs && ms <= endMs;
   const inPrevRange = (ms: number) => ms >= prevStartMs && ms <= prevEndMs;
+  const isActiveContract = (s: B2bCompanyOrder['paymentStatus']) =>
+    s === 'Lunas' || s === 'Termin' || s === 'Termin B2B';
 
-  // 1. Orders in period
-  const ordersInPeriod = timedOrders.filter((x) => inRange(x.ms));
-  const ordersInPrev = timedOrders.filter((x) => inPrevRange(x.ms));
+  const contractsInPeriod = allContracts.filter((x) => inRange(x.ms));
+  const contractsInPrev = allContracts.filter((x) => inPrevRange(x.ms));
 
-  const paidOrdersPeriod = ordersInPeriod.filter((x) => x.order.paymentStatus === 'Lunas');
-  const paidOrdersPrev = ordersInPrev.filter((x) => x.order.paymentStatus === 'Lunas');
+  const activePeriod = contractsInPeriod.filter((x) => isActiveContract(x.order.paymentStatus));
+  const activePrev = contractsInPrev.filter((x) => isActiveContract(x.order.paymentStatus));
+  const pendingPeriod = contractsInPeriod.filter(
+    (x) => x.order.paymentStatus === 'Menunggu Pembayaran'
+  );
 
-  const totalRevenueInPeriod = paidOrdersPeriod.reduce((s, x) => s + x.order.totalAmount, 0);
-  const prevRevenueInPeriod = paidOrdersPrev.reduce((s, x) => s + x.order.totalAmount, 0);
+  const totalRevenueInPeriod = activePeriod.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0);
+  const totalGrossInPeriod = activePeriod.reduce((s, x) => s + (x.order.grossAmountIdr || 0), 0);
+  const totalDiscountSavedInPeriod = Math.max(0, totalGrossInPeriod - totalRevenueInPeriod);
+  const prevRevenueInPeriod = activePrev.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0);
   const revenueDeltaPct =
     prevRevenueInPeriod > 0
       ? Math.round(((totalRevenueInPeriod - prevRevenueInPeriod) / prevRevenueInPeriod) * 100)
       : null;
 
-  const totalUnitsSoldInPeriod = paidOrdersPeriod.reduce(
-    (s, x) => s + x.order.items.reduce((isum, i) => isum + i.qty, 0),
-    0
-  );
-
-  // 2. Customers (B2C + B2B non-archived)
-  const newB2cInPeriod = timedB2c.filter((x) => inRange(x.ms));
-  const newB2bInPeriod = timedB2b.filter((x) => inRange(x.ms));
-  const newB2cInPeriodCount = newB2cInPeriod.length;
-  const newCustomersInPeriod = newB2cInPeriodCount + newB2bInPeriod.length;
-
-  const activeB2cCustomersCount = db.b2cCustomers.filter(
-    (c) => c.crmStatus === 'Active'
-  ).length;
-  const activeCustomersCount =
-    activeB2cCustomersCount +
-    activeB2bList.filter((c) => c.isCustomer).length;
-  const inactiveCustomersCount = db.b2cCustomers.filter(
-    (c) => c.crmStatus !== 'Active'
-  ).length;
-
-  // 3. Complaints in period
-  const complaintsInPeriod = timedComplaints.filter((x) => inRange(x.ms));
-
-  const unresolvedComplaintsInPeriod = complaintsInPeriod.filter(
-    (x) =>
-      x.complaint.status === 'Baru' ||
-      x.complaint.status === 'Sedang Diproses' ||
-      x.complaint.status === 'Menunggu Balasan Customer'
-  ).length;
-  const resolvedList = complaintsInPeriod.filter(
-    (x) => x.complaint.status === 'Selesai'
-  );
-  const rejectedComplaintsInPeriod = complaintsInPeriod.filter(
-    (x) => x.complaint.status === 'Ditolak'
-  ).length;
-
-  const resolutionHoursList = resolvedList
-    .map((x) => {
-      if (!x.complaint.resolvedAtMs) return null;
-      return Math.max(0, (x.complaint.resolvedAtMs - x.ms) / 3600000);
-    })
-    .filter((v): v is number => v !== null);
-
-  const avgResolutionHours =
-    resolutionHoursList.length > 0
-      ? Number(
-          (
-            resolutionHoursList.reduce((a, b) => a + b, 0) / resolutionHoursList.length
-          ).toFixed(1)
-        )
-      : null;
-
-  const ratedComplaints = complaintsInPeriod
-    .map((x) => x.complaint.satisfactionRating)
-    .filter((r): r is number => typeof r === 'number' && r > 0);
-  const satisfactionAvg =
-    ratedComplaints.length > 0
-      ? Number(
-          (ratedComplaints.reduce((a, b) => a + b, 0) / ratedComplaints.length).toFixed(1)
-        )
-      : null;
-
-  // 4. Time Series Buckets
-  const bucketSpanMs = endMs - startMs + 1;
-  const prevOffsetMs = startMs - prevStartMs;
+  const totalUnitsSoldInPeriod = activePeriod.reduce((s, x) => s + (x.order.qty || 0), 0);
+  const newCompaniesInPeriod = timedCompanies.filter((x) => inRange(x.ms)).length;
 
   const salesSeries: SalesSeriesPoint[] = buckets.map((b) => {
-    const bucketOrders = ordersInPeriod.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
-    const bucketPaid = bucketOrders.filter((x) => x.order.paymentStatus === 'Lunas');
-    const prevOrders = ordersInPrev.filter(
+    const prevOffsetMs = startMs - prevStartMs;
+    const bucketContracts = contractsInPeriod.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+    const bucketActive = bucketContracts.filter((x) => isActiveContract(x.order.paymentStatus));
+    const prevActive = contractsInPrev.filter(
       (x) =>
         x.ms >= b.startMs - prevOffsetMs &&
         x.ms <= b.endMs - prevOffsetMs &&
-        x.order.paymentStatus === 'Lunas'
+        isActiveContract(x.order.paymentStatus)
     );
     return {
       label: b.label,
-      revenue: bucketPaid.reduce((s, x) => s + x.order.totalAmount, 0),
-      prevRevenue: prevOrders.reduce((s, x) => s + x.order.totalAmount, 0),
-      transactions: bucketOrders.length,
-      itemsSold: bucketPaid.reduce(
-        (s, x) => s + x.order.items.reduce((isum, i) => isum + i.qty, 0),
-        0
-      ),
-      orders: bucketOrders.map((x) => x.order),
+      revenue: bucketActive.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+      prevRevenue: prevActive.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+      contractsCount: bucketContracts.length,
+      unitsSold: bucketActive.reduce((s, x) => s + (x.order.qty || 0), 0),
+      contracts: bucketContracts,
     };
   });
 
-  // Avoid unused lint warning if bucketSpanMs is referenced
-  void bucketSpanMs;
-
-  const customerSeries: CustomerSeriesPoint[] = buckets.map((b) => {
-    const b2cNew = timedB2c.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs).length;
-    const b2bNew = timedB2b.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs).length;
-    const cumB2c = timedB2c.filter((x) => x.ms <= b.endMs).length;
-    const cumTotal = cumB2c + timedB2b.filter((x) => x.ms <= b.endMs).length;
+  const companySeries: CompanyGrowthPoint[] = buckets.map((b) => {
+    const newCompanies = timedCompanies.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs).length;
+    const cumulativeCompanies = timedCompanies.filter((x) => x.ms <= b.endMs).length;
+    const newApproved = timedCompanies.filter(
+      (x) => x.company.isCustomer && x.ms >= b.startMs && x.ms <= b.endMs
+    ).length;
     return {
       label: b.label,
-      newCustomers: b2cNew + b2bNew,
-      cumulativeCustomers: cumTotal,
-      newB2c: b2cNew,
-      cumulativeB2c: cumB2c,
-      newB2b: b2bNew,
+      newCompanies,
+      cumulativeCompanies,
+      newApproved,
     };
   });
 
-  const complaintSeries: ComplaintSeriesPoint[] = buckets.map((b) => {
-    const list = complaintsInPeriod.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+  const palette = ['#9A6B3F', '#C59B6D', '#4A433B', '#7C7265', '#5E6B58', '#8C6249', '#B58454'];
+  const stageColorMap: Record<string, string> = {
+    'New Lead': '#8E867B',
+    Contacted: '#6E685F',
+    Interested: '#C59B6D',
+    Negotiation: '#9A6B3F',
+    'Quotation Sent': '#B58454',
+    'Follow-up': '#D97706',
+    Approved: '#15803D',
+    Rejected: '#B91C1C',
+  };
+
+  const prospectStageSlices: SliceDetailItem[] = B2B_PROSPECT_STATUSES.map((status) => {
+    const count = activeCompanies.filter((c) => c.prospectStatus === status).length;
     return {
-      label: b.label,
-      total: list.length,
-      resolved: list.filter((x) => x.complaint.status === 'Selesai').length,
-      pending: list.filter(
-        (x) =>
-          x.complaint.status === 'Baru' ||
-          x.complaint.status === 'Sedang Diproses' ||
-          x.complaint.status === 'Menunggu Balasan Customer'
-      ).length,
-      complaints: list.map((x) => x.complaint),
-    };
-  });
-
-  // 5. Category & Status Slices
-  const palette = ['#0058A3', '#FFDB00', '#38BDF8', '#34D399', '#F472B6', '#FB923C'];
-  const catCounts = new Map<string, number>();
-  complaintsInPeriod.forEach((x) => {
-    catCounts.set(x.complaint.category, (catCounts.get(x.complaint.category) || 0) + 1);
-  });
-  const complaintCategorySlices: SliceDetailItem[] = Array.from(catCounts.entries()).map(
-    ([cat, count], idx) => ({
-      key: cat,
-      label: cat,
+      key: status,
+      label: status,
       value: count,
-      color: palette[idx % palette.length],
-      description: `${count} pengaduan pada kategori "${cat}"`,
-    })
+      color: stageColorMap[status] || '#9A6B3F',
+      description: `${count} perusahaan pada tahap ${status}`,
+    };
+  }).filter((s) => s.value > 0);
+
+  const lunasList = contractsInPeriod.filter((x) => x.order.paymentStatus === 'Lunas');
+  const terminList = contractsInPeriod.filter(
+    (x) => x.order.paymentStatus === 'Termin' || x.order.paymentStatus === 'Termin B2B'
   );
 
-  const statusMeta: { status: Complaint['status']; color: string }[] = [
-    { status: 'Baru', color: '#0058A3' },
-    { status: 'Sedang Diproses', color: '#FFDB00' },
-    { status: 'Menunggu Balasan Customer', color: '#FB923C' },
-    { status: 'Selesai', color: '#34D399' },
-    { status: 'Ditolak', color: '#F87171' },
-  ];
-  const complaintStatusSlices: SliceDetailItem[] = statusMeta
-    .map((m) => {
-      const count = complaintsInPeriod.filter((x) => x.complaint.status === m.status).length;
-      return {
-        key: m.status,
-        label: m.status,
-        value: count,
-        color: m.color,
-        description: `${count} pengaduan berstatus ${m.status}`,
-      };
-    })
-    .filter((s) => s.value > 0);
-
-  const txSuccess = ordersInPeriod.filter((x) => x.order.paymentStatus === 'Lunas');
-  const txPending = ordersInPeriod.filter(
-    (x) => x.order.paymentStatus === 'Menunggu Pembayaran'
-  );
-  const txCanceled = ordersInPeriod.filter(
-    (x) =>
-      x.order.paymentStatus === 'Dibatalkan' || x.order.orderStatus === 'Dibatalkan'
-  );
-  const transactionStatusSlices: SliceDetailItem[] = [
+  const contractStatusSlices: SliceDetailItem[] = [
     {
       key: 'lunas',
-      label: 'Berhasil (Lunas)',
-      value: txSuccess.length,
-      secondaryValue: txSuccess.reduce((s, x) => s + x.order.totalAmount, 0),
-      color: '#34D399',
-      description: `${txSuccess.length} transaksi telah terverifikasi Lunas`,
+      label: 'Lunas',
+      value: lunasList.length,
+      secondaryValue: lunasList.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+      color: '#15803D',
+      description: `${lunasList.length} kontrak berstatus Lunas`,
+    },
+    {
+      key: 'termin',
+      label: 'Termin',
+      value: terminList.length,
+      secondaryValue: terminList.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+      color: '#9A6B3F',
+      description: `${terminList.length} kontrak dalam skema Termin Korporat`,
     },
     {
       key: 'pending',
-      label: 'Tertunda',
-      value: txPending.length,
-      secondaryValue: txPending.reduce((s, x) => s + x.order.totalAmount, 0),
-      color: '#FFDB00',
-      description: `${txPending.length} transaksi menunggu pembayaran`,
-    },
-    {
-      key: 'canceled',
-      label: 'Dibatalkan / Gagal',
-      value: txCanceled.length,
-      secondaryValue: txCanceled.reduce((s, x) => s + x.order.totalAmount, 0),
-      color: '#F87171',
-      description: `${txCanceled.length} transaksi dibatalkan`,
+      label: 'Menunggu Pembayaran',
+      value: pendingPeriod.length,
+      secondaryValue: pendingPeriod.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+      color: '#B45309',
+      description: `${pendingPeriod.length} kontrak menunggu pelunasan`,
     },
   ].filter((s) => s.value > 0);
 
-  const methodMap = new Map<string, { count: number; amount: number }>();
-  ordersInPeriod.forEach((x) => {
-    const cur = methodMap.get(x.order.paymentMethod) || { count: 0, amount: 0 };
+  const industryMap = new Map<string, { count: number; estValue: number }>();
+  activeCompanies.forEach((c) => {
+    const key = c.industry || 'Lainnya';
+    const cur = industryMap.get(key) || { count: 0, estValue: 0 };
     cur.count += 1;
-    cur.amount += x.order.totalAmount;
-    methodMap.set(x.order.paymentMethod, cur);
+    cur.estValue += c.estimatedValueIdr || 0;
+    industryMap.set(key, cur);
   });
-  const paymentMethodSlices: SliceDetailItem[] = Array.from(methodMap.entries()).map(
-    ([method, info], idx) => ({
-      key: method,
-      label: method,
+  const industryDistributionSlices: SliceDetailItem[] = Array.from(industryMap.entries())
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, 7)
+    .map(([ind, info], idx) => ({
+      key: ind,
+      label: ind,
       value: info.count,
-      secondaryValue: info.amount,
+      secondaryValue: info.estValue,
       color: palette[idx % palette.length],
-      description: `${info.count} transaksi via ${method}`,
-    })
-  );
+      description: `${info.count} perusahaan di sektor ${ind}`,
+    }));
 
-  // 6. Product Performance purely from orders in period
-  const productAgg = new Map<number, { name: string; units: number; revenue: number }>();
-  paidOrdersPeriod.forEach((x) => {
-    x.order.items.forEach((line) => {
-      const prev = productAgg.get(line.productId) || {
-        name: line.name,
-        units: 0,
-        revenue: 0,
-      };
-      prev.units += line.qty;
-      prev.revenue += line.qty * line.unitPrice;
-      productAgg.set(line.productId, prev);
-    });
+  const pkgAgg = new Map<number, { name: string; units: number; revenue: number }>();
+  activePeriod.forEach((x) => {
+    const pid = x.order.productId || 1;
+    const prev = pkgAgg.get(pid) || {
+      name: x.order.productName,
+      units: 0,
+      revenue: 0,
+    };
+    prev.units += x.order.qty || 1;
+    prev.revenue += x.order.netAmountIdr || 0;
+    pkgAgg.set(pid, prev);
   });
-  const topProducts: ProductPerformanceRow[] = Array.from(productAgg.entries())
+
+  const topProducts: ProductPerformanceRow[] = Array.from(pkgAgg.entries())
     .map(([productId, agg]) => {
       const catProd = db.products.find((p) => p.id === productId);
       return {
         productId,
         name: catProd?.name || agg.name,
-        category: catProd?.category || 'Furnitur IKEA',
+        category: catProd?.category || 'Konsultansi',
         unitsSold: agg.units,
         revenue: agg.revenue,
         currentStock: catProd?.stock ?? 0,
@@ -648,167 +527,100 @@ export function computeCrmAnalytics(
     })
     .sort((a, b) => b.revenue - a.revenue || b.unitsSold - a.unitsSold);
 
-  // 7. Customer Activities & Purchase Frequency
-  const b2cActs = db.b2cCustomers.flatMap((c) => c.activities);
-  const b2bActs = activeB2bList.flatMap((c) => c.activities);
-  const allActs = [...b2cActs, ...b2bActs];
-  const completedFollowUps = allActs.filter((a) => a.isFollowUpDone).length;
-  const pendingFollowUps = allActs.filter((a) => !a.isFollowUpDone).length;
+  const b2bActs = activeCompanies.flatMap((c) => c.activities);
+  const completedFollowUps = b2bActs.filter((a) => a.isFollowUpDone).length;
+  const pendingFollowUps = b2bActs.filter((a) => !a.isFollowUpDone).length;
+  const schedules = db.workSchedules || [];
+  const completedSchedules = schedules.filter((s) => s.status === 'Selesai').length;
+  const overdueSchedules = schedules.filter(
+    (s) => s.status !== 'Selesai' && nowMs > s.deadlineMs
+  ).length;
 
-  const ordersPerCust = new Map<string, number>();
-  db.orders
-    .filter((o) => o.paymentStatus === 'Lunas')
-    .forEach((o) => {
-      const key = o.customerEmail?.toLowerCase() || o.customerPhone || o.customerName;
-      ordersPerCust.set(key, (ordersPerCust.get(key) || 0) + 1);
-    });
-
-  let freq0 = 0;
-  let freq1 = 0;
-  let freq2Plus = 0;
-  db.b2cCustomers.forEach((c) => {
-    const cnt = ordersPerCust.get(c.email.toLowerCase()) || 0;
-    if (cnt === 0) freq0 += 1;
-    else if (cnt === 1) freq1 += 1;
-    else freq2Plus += 1;
-  });
-
-  const purchaseFrequencyBuckets = [
-    {
-      label: 'Belum Transaksi (0x)',
-      count: freq0,
-      detail: `${freq0} pelanggan B2C terdaftar belum memiliki order Lunas`,
-    },
-    {
-      label: 'Pembelian Pertama (1x)',
-      count: freq1,
-      detail: `${freq1} pelanggan B2C dengan 1 kali transaksi Lunas`,
-    },
-    {
-      label: 'Repeat Buyer (2x+)',
-      count: freq2Plus,
-      detail: `${freq2Plus} pelanggan B2C melakukan pembelian berulang`,
-    },
-  ];
-
-  // 8. Admin-only Staff Performance from complaints
-  const staffIds = new Set<string>(
-    db.users.filter((u) => u.role === 'staff' || u.role === 'admin').map((u) => u.identifier)
-  );
-  complaintsInPeriod.forEach((x) => {
-    if (x.complaint.assignedTo) staffIds.add(x.complaint.assignedTo);
-  });
-
-  const staffPerformance: StaffPerformanceRow[] = Array.from(staffIds).map((staffId) => {
-    const mine = complaintsInPeriod.filter((x) => x.complaint.assignedTo === staffId);
-    const resolvedMine = mine.filter((x) => x.complaint.status === 'Selesai');
-    const openMine = mine.filter(
-      (x) => x.complaint.status !== 'Selesai' && x.complaint.status !== 'Ditolak'
-    );
-    const hrs = resolvedMine
-      .map((x) =>
-        x.complaint.resolvedAtMs
-          ? Math.max(0, (x.complaint.resolvedAtMs - x.ms) / 3600000)
-          : null
-      )
-      .filter((v): v is number => v !== null);
+  const staffUsers = db.users.filter((u) => u.role === 'staff');
+  const teamPerformance: TeamSchedulePerformanceRow[] = staffUsers.map((emp) => {
+    const uname = emp.identifier.toUpperCase();
+    const mine = schedules.filter((s) => s.picUsername.toUpperCase() === uname);
+    const actCount = b2bActs.filter((a) => (a.createdBy || '').toUpperCase() === uname).length;
     return {
-      staffId,
-      assignedCount: mine.length,
-      resolvedCount: resolvedMine.length,
-      openCount: openMine.length,
-      avgResolutionHours:
-        hrs.length > 0
-          ? Number((hrs.reduce((a, b) => a + b, 0) / hrs.length).toFixed(1))
-          : null,
+      staffId: emp.identifier,
+      fullName: emp.fullName,
+      totalSchedules: mine.length,
+      completedSchedules: mine.filter((s) => s.status === 'Selesai').length,
+      overdueSchedules: mine.filter((s) => s.status !== 'Selesai' && nowMs > s.deadlineMs).length,
+      activitiesLogged: actCount,
     };
   });
 
-  const b2bProspectsList = activeB2bList.filter((c) => !c.isCustomer);
-  const b2bConvertedList = activeB2bList.filter((c) => c.isCustomer);
-  const b2bPipelineValueIdr = b2bProspectsList.reduce((s, c) => s + c.estimatedValueIdr, 0);
+  const b2bPipelineValueIdr = prospects.reduce((s, c) => s + (c.estimatedValueIdr || 0), 0);
 
   return {
     rangeLabel,
     startMs,
     endMs,
-    totalCustomersAll: db.b2cCustomers.length + activeB2bList.length,
-    totalB2cCustomers: db.b2cCustomers.length,
-    totalB2bCustomers: activeB2bList.length,
-    newCustomersInPeriod,
-    newB2cInPeriodCount,
-    activeCustomersCount,
-    activeB2cCustomersCount,
-    inactiveCustomersCount,
-    totalOrdersInPeriod: ordersInPeriod.length,
-    paidOrdersInPeriod: paidOrdersPeriod.length,
+    totalCompaniesAll: activeCompanies.length,
+    approvedClientsCount: approvedClients.length,
+    prospectsCount: prospects.length,
+    newCompaniesInPeriod,
+    totalContractsInPeriod: contractsInPeriod.length,
+    paidOrTerminContractsInPeriod: activePeriod.length,
+    pendingContractsInPeriod: pendingPeriod.length,
     totalUnitsSoldInPeriod,
     totalRevenueInPeriod,
+    totalGrossInPeriod,
+    totalDiscountSavedInPeriod,
     prevRevenueInPeriod,
     revenueDeltaPct,
-    totalComplaintsInPeriod: complaintsInPeriod.length,
-    unresolvedComplaintsInPeriod,
-    resolvedComplaintsInPeriod: resolvedList.length,
-    rejectedComplaintsInPeriod,
-    avgResolutionHours,
-    satisfactionAvg,
-    satisfactionSampleCount: ratedComplaints.length,
+    b2bPipelineValueIdr,
     salesSeries,
-    customerSeries,
-    complaintSeries,
-    complaintCategorySlices,
-    complaintStatusSlices,
-    transactionStatusSlices,
-    paymentMethodSlices,
+    companySeries,
+    prospectStageSlices,
+    contractStatusSlices,
+    industryDistributionSlices,
     topProducts,
-    purchaseFrequencyBuckets,
     activityMetrics: {
-      totalActivities: allActs.length,
+      totalActivities: b2bActs.length,
       completedFollowUps,
       pendingFollowUps,
-      repeatCustomersCount: freq2Plus,
-      b2cActivitiesCount: b2cActs.length,
-      b2bActivitiesCount: b2bActs.length,
+      totalSchedules: schedules.length,
+      completedSchedules,
+      overdueSchedules,
     },
-    staffPerformance,
-    b2bPipelineValueIdr,
-    b2bConvertedCount: b2bConvertedList.length,
-    b2bProspectsCount: b2bProspectsList.length,
+    teamPerformance,
   };
 }
 
-export interface CustomerPersonalAnalytics {
-  customer: B2cCustomer;
+export interface B2bCompanyPersonalAnalytics {
+  company: B2bCompany;
   rangeLabel: string;
-  totalOrders: number;
-  paidOrders: number;
-  pendingOrders: number;
+  totalContracts: number;
+  paidOrTerminContracts: number;
   totalUnits: number;
-  totalPaidSpendIdr: number;
-  pendingSpendIdr: number;
-  orders: StoreOrder[];
+  totalNetSpendIdr: number;
+  totalGrossSpendIdr: number;
+  totalDiscountSavedIdr: number;
+  contracts: B2bCompanyOrder[];
   trendSeries: {
     label: string;
     revenue: number;
-    ordersCount: number;
+    contractsCount: number;
     unitsSold: number;
   }[];
 }
 
-export function computeCustomerPersonalAnalytics(
+export function computeB2bCompanyAnalytics(
   db: MagnumCrmDatabase,
-  customerId: number,
+  companyId: number,
   period: AnalyticsPeriod,
   customStart: string,
   customEnd: string
-): CustomerPersonalAnalytics | null {
-  const customer = db.b2cCustomers.find((c) => c.id === customerId);
-  if (!customer) return null;
+): B2bCompanyPersonalAnalytics | null {
+  const company = db.b2bCompanies.find((c) => c.id === companyId && !c.isArchived);
+  if (!company) return null;
 
   const nowMs = Date.now();
-  const timedOrders = db.orders.map((o) => ({
-    order: o,
-    ms: parseCrmDateMs(o.createdAt, o.createdAtMs, nowMs),
+  const timedOrders = (Array.isArray(company.orders) ? company.orders : []).map((ord) => ({
+    order: ord,
+    ms: parseCrmDateMs(ord.orderDate || ord.createdAt, ord.orderDateMs, nowMs),
   }));
 
   const earliestMs =
@@ -822,51 +634,46 @@ export function computeCustomerPersonalAnalytics(
     earliestMs
   );
 
-  const emailLower = (customer.email || '').trim().toLowerCase();
-  const phoneDigits = (customer.phone || '').replace(/\D/g, '');
-
-  const custOrders = timedOrders
-    .filter(({ order, ms }) => {
-      if (ms < startMs || ms > endMs) return false;
-      if (order.customerId && order.customerId === customer.id) return true;
-      if (emailLower && (order.customerEmail || '').trim().toLowerCase() === emailLower) {
-        return true;
-      }
-      const ordDigits = (order.customerPhone || '').replace(/\D/g, '');
-      return Boolean(phoneDigits && ordDigits && ordDigits === phoneDigits);
-    })
+  const ordersInPeriod = timedOrders
+    .filter((x) => x.ms >= startMs && x.ms <= endMs)
     .sort((a, b) => b.ms - a.ms);
 
-  const paid = custOrders.filter((x) => x.order.paymentStatus === 'Lunas');
-  const pending = custOrders.filter((x) => x.order.paymentStatus === 'Menunggu Pembayaran');
-  const totalUnits = custOrders
-    .filter((x) => x.order.paymentStatus !== 'Dibatalkan')
-    .reduce((s, x) => s + x.order.items.reduce((isum, item) => isum + item.qty, 0), 0);
+  const activeOrders = ordersInPeriod.filter(
+    (x) =>
+      x.order.paymentStatus === 'Lunas' ||
+      x.order.paymentStatus === 'Termin' ||
+      x.order.paymentStatus === 'Termin B2B'
+  );
+
+  const totalNetSpendIdr = activeOrders.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0);
+  const totalGrossSpendIdr = activeOrders.reduce((s, x) => s + (x.order.grossAmountIdr || 0), 0);
 
   const trendSeries = buckets.map((b) => {
-    const inBucket = custOrders.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
-    const paidBucket = inBucket.filter((x) => x.order.paymentStatus === 'Lunas');
+    const inBucket = ordersInPeriod.filter((x) => x.ms >= b.startMs && x.ms <= b.endMs);
+    const activeBucket = inBucket.filter(
+      (x) =>
+        x.order.paymentStatus === 'Lunas' ||
+        x.order.paymentStatus === 'Termin' ||
+        x.order.paymentStatus === 'Termin B2B'
+    );
     return {
       label: b.label,
-      revenue: paidBucket.reduce((s, x) => s + x.order.totalAmount, 0),
-      ordersCount: inBucket.length,
-      unitsSold: paidBucket.reduce(
-        (s, x) => s + x.order.items.reduce((isum, item) => isum + item.qty, 0),
-        0
-      ),
+      revenue: activeBucket.reduce((s, x) => s + (x.order.netAmountIdr || 0), 0),
+      contractsCount: inBucket.length,
+      unitsSold: activeBucket.reduce((s, x) => s + (x.order.qty || 0), 0),
     };
   });
 
   return {
-    customer,
+    company,
     rangeLabel,
-    totalOrders: custOrders.length,
-    paidOrders: paid.length,
-    pendingOrders: pending.length,
-    totalUnits,
-    totalPaidSpendIdr: paid.reduce((s, x) => s + x.order.totalAmount, 0),
-    pendingSpendIdr: pending.reduce((s, x) => s + x.order.totalAmount, 0),
-    orders: custOrders.map((x) => x.order),
+    totalContracts: ordersInPeriod.length,
+    paidOrTerminContracts: activeOrders.length,
+    totalUnits: activeOrders.reduce((s, x) => s + (x.order.qty || 0), 0),
+    totalNetSpendIdr,
+    totalGrossSpendIdr,
+    totalDiscountSavedIdr: Math.max(0, totalGrossSpendIdr - totalNetSpendIdr),
+    contracts: ordersInPeriod.map((x) => x.order),
     trendSeries,
   };
 }

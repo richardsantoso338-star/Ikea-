@@ -10,8 +10,8 @@ function getToneClasses(variant: 'staff' | 'admin' = 'admin', active = false): s
   const base = 'crm-custom-icon transition-transform duration-200 ease-out';
   if (!active) return base;
   return variant === 'admin'
-    ? `${base} scale-110 drop-shadow-[0_0_6px_rgba(255,219,0,0.5)]`
-    : `${base} scale-110 drop-shadow-[0_0_6px_rgba(56,189,248,0.45)]`;
+    ? `${base} scale-105 drop-shadow-[0_0_6px_rgba(197,155,109,0.45)]`
+    : `${base} scale-105 drop-shadow-[0_0_6px_rgba(154,107,63,0.40)]`;
 }
 
 /** 1. Analitik — Prism Dual-Bar & Rising Signal */
@@ -32,7 +32,7 @@ export function CrmAnalyticsIcon({ className = 'w-4 h-4', active, variant }: Int
   );
 }
 
-/** 2. Penjualan — Bullion Trend & Conversion Peak */
+/** 2. Penjualan & Kontrak B2B — Trend & Conversion Peak */
 export function CrmSalesIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -68,7 +68,7 @@ export function CrmSalesIcon({ className = 'w-4 h-4', active, variant }: Interna
   );
 }
 
-/** 3. Pelanggan — Executive Cohort Emblem */
+/** 3. Tim & Klien Korporat — Executive Cohort Emblem */
 export function CrmCustomersIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -98,7 +98,7 @@ export function CrmCustomersIcon({ className = 'w-4 h-4', active, variant }: Int
   );
 }
 
-/** 4. Pengaduan — Hexagonal Dispatch Shield */
+/** 4. Pipeline & SLA Shield */
 export function CrmComplaintsIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -121,7 +121,7 @@ export function CrmComplaintsIcon({ className = 'w-4 h-4', active, variant }: In
   );
 }
 
-/** 5. Transaksi — Settlement Vault & Bidirectional Flow */
+/** 5. Kontrak & Settlement Vault */
 export function CrmTransactionsIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -170,7 +170,7 @@ export function CrmReportsIcon({ className = 'w-4 h-4', active, variant }: Inter
   );
 }
 
-/** 7. Produk — Isometric Luxury Facet Cube */
+/** 7. Paket Layanan B2B — Isometric Architectural Cube */
 export function CrmProductsIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -192,7 +192,7 @@ export function CrmProductsIcon({ className = 'w-4 h-4', active, variant }: Inte
   );
 }
 
-/** 8. Aktivitas Pelanggan — Cadence Pulse & Nodes */
+/** 8. Aktivitas Konsultansi — Cadence Pulse & Nodes */
 export function CrmActivityIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -223,7 +223,7 @@ export function CrmActivityIcon({ className = 'w-4 h-4', active, variant }: Inte
   );
 }
 
-/** 9. Layanan Pelanggan (Admin SLA Crest) */
+/** 9. Layanan Konsultan (Admin SLA Crest) */
 export function CrmServiceIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -245,7 +245,7 @@ export function CrmServiceIcon({ className = 'w-4 h-4', active, variant }: Inter
   );
 }
 
-/** 10. B2B Enterprise Towers */
+/** 10. B2B Property Towers */
 export function CrmB2bIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -290,7 +290,7 @@ export function CrmSettingsIcon({ className = 'w-4 h-4', active, variant }: Inte
   );
 }
 
-/** 12. Diskon B2B — Corporate Offer Tag & Percent Crest */
+/** 12. Retainer & Diskon B2B */
 export function CrmDiscountIcon({ className = 'w-4 h-4', active, variant }: InternalIconProps) {
   return (
     <svg
@@ -341,7 +341,7 @@ export function CrmScheduleIcon({ className = 'w-4 h-4', active, variant }: Inte
         cx="16.5"
         cy="16.2"
         r="4.3"
-        fill="#0D1B2E"
+        fill="var(--glass-solid-bg, #FAF8F4)"
         stroke="currentColor"
         strokeWidth="1.7"
       />
@@ -373,4 +373,3 @@ export function CrmWorkNotifIcon({ className = 'w-4 h-4', active, variant }: Int
     </svg>
   );
 }
-

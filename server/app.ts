@@ -33,7 +33,7 @@ interface AuthenticatedRequest extends Request {
   authUser?: ServerUserRecord;
 }
 
-const SESSION_COOKIE_NAME = 'ikea_session';
+const SESSION_COOKIE_NAME = 'ruangrupa_session';
 
 function parseCookieHeader(cookieHeader?: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -170,23 +170,11 @@ function formatNowLabel(): string {
   });
 }
 
-function getEffectivePrice(price: number, promoDiscount: number): number {
-  return promoDiscount > 0 ? Math.round(price * (1 - promoDiscount / 100)) : price;
-}
-
-function computeAutoLoyaltyTier(paidOrdersCount: number): 'Member Baru' | 'Bronze' | 'Silver' | 'Gold' {
-  if (paidOrdersCount >= 31) return 'Gold';
-  if (paidOrdersCount >= 11) return 'Silver';
-  if (paidOrdersCount >= 1) return 'Bronze';
-  return 'Member Baru';
-}
-
 export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
-  // Guard for serverless runtimes (such as Vercel Node) that may pre-parse JSON req.body
   app.use((req, _res, next) => {
     const reqWithFlag = req as Request & { _body?: boolean };
     if (req.body !== undefined && typeof req.body === 'object' && req.body !== null) {
@@ -203,7 +191,7 @@ export function createApiApp() {
   });
 
   // =========================================================================
-  // 1. AUTHENTICATION & BOOTSTRAP ROUTES
+  // 1. AUTHENTICATION & BOOTSTRAP ROUTES (CUSTOMER, INTERNAL STAFF & ADMIN)
   // =========================================================================
   app.get('/api/auth/status', (_req, res) => {
     const db = getServerDb();
@@ -211,11 +199,9 @@ export function createApiApp() {
     const employeesNeedPassword = db.users
       .filter((u) => u.role === 'staff' && !u.passwordHash)
       .map((u) => u.identifier);
-    const cust = db.users.find((u) => u.role === 'customer' && u.email === 'pelanggan@gmail.com');
     res.json({
       adminConfigured: Boolean(admin?.passwordHash),
       employeesNeedPassword,
-      customerNeedsPassword: Boolean(cust && !cust.passwordHash),
     });
   });
 
@@ -276,11 +262,11 @@ export function createApiApp() {
     const target = db.users.find(
       (u) =>
         (u.identifier.toLowerCase() === cleanId || u.email.toLowerCase() === cleanId) &&
-        u.role !== 'admin'
+        u.role === 'staff'
     );
 
     if (!target) {
-      res.status(404).json({ error: 'Akun tidak ditemukan.' });
+      res.status(404).json({ error: 'Akun internal tidak ditemukan.' });
       return;
     }
     if (target.status !== 'Active') {
@@ -314,7 +300,10 @@ export function createApiApp() {
     const cleanId = identifier.trim().toLowerCase();
     const db = getServerDb();
     const user = db.users.find(
-      (u) => u.identifier.toLowerCase() === cleanId || u.email.toLowerCase() === cleanId
+      (u) =>
+        u.identifier.toLowerCase() === cleanId ||
+        u.email.toLowerCase() === cleanId ||
+        (u.role === 'admin' && (cleanId === 'admin' || cleanId === '@admin'))
     );
     if (!user) {
       res.status(401).json({ error: 'Username / email atau kata sandi salah.' });
@@ -346,81 +335,6 @@ export function createApiApp() {
     res.json({ token, user: sanitizeUserDto(user) });
   });
 
-  app.post('/api/auth/register', (req, res) => {
-    const { fullName, email, phone, password } = req.body || {};
-    if (
-      typeof fullName !== 'string' ||
-      typeof email !== 'string' ||
-      typeof phone !== 'string' ||
-      typeof password !== 'string' ||
-      !fullName.trim() ||
-      !email.trim() ||
-      !phone.trim() ||
-      password.trim().length < 6
-    ) {
-      res.status(400).json({
-        error: 'Lengkapi nama, email, nomor HP, dan kata sandi minimal 6 karakter.',
-      });
-      return;
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const db = getServerDb();
-    if (db.users.some((u) => u.email.toLowerCase() === cleanEmail || u.identifier.toLowerCase() === cleanEmail)) {
-      res.status(409).json({ error: 'Email tersebut sudah terdaftar.' });
-      return;
-    }
-
-    const nextUserId = db.users.reduce((m, u) => Math.max(m, u.id), 0) + 1;
-    const nextCustId = db.b2cCustomers.reduce((m, c) => Math.max(m, c.id), 0) + 1;
-    const { salt, hash } = hashPassword(password.trim());
-    const todayIso = new Date().toISOString().slice(0, 10);
-
-    const newUser: ServerUserRecord = {
-      id: nextUserId,
-      employeeCode: `CUST-${String(nextCustId).padStart(3, '0')}`,
-      identifier: cleanEmail,
-      fullName: fullName.trim(),
-      email: cleanEmail,
-      phone: phone.trim(),
-      role: 'customer',
-      department: 'Customer',
-      position: 'IKEA Family Member',
-      monthlyTaskTarget: 0,
-      status: 'Active',
-      passwordSalt: salt,
-      passwordHash: hash,
-      tokenVersion: 1,
-      createdAt: todayIso,
-      updatedAt: todayIso,
-    };
-
-    db.users.push(newUser);
-    db.b2cCustomers.push({
-      id: nextCustId,
-      customerCode: `CUST-B2C-${String(nextCustId).padStart(4, '0')}`,
-      fullName: fullName.trim(),
-      email: cleanEmail,
-      phone: phone.trim(),
-      whatsapp: phone.trim(),
-      address: '-',
-      city: 'Jakarta',
-      category: 'Member Baru',
-      crmStatus: 'Active',
-      manualLoyaltyTier: 'Member Baru',
-      loyaltyHistory: [],
-      internalNotes: 'Registrasi akun Customer Portal',
-      activities: [],
-      createdAt: 'Hari ini',
-      createdAtMs: Date.now(),
-    });
-
-    saveServerDb(db);
-    const token = issueSessionToken(newUser);
-    setSessionCookie(req, res, token);
-    res.status(201).json({ token, user: sanitizeUserDto(newUser) });
-  });
-
   app.post('/api/auth/logout', (req, res) => {
     clearSessionCookie(req, res);
     res.json({ ok: true });
@@ -432,458 +346,188 @@ export function createApiApp() {
   });
 
   // =========================================================================
-  // 2. PUBLIC STOREFRONT ROUTES (STRICTLY NON-SENSITIVE CATALOG & CHECKOUT)
+  // 1B. CUSTOMER PORTAL ROUTES (ROLE: 'customer' | 'staff' | 'admin')
   // =========================================================================
-  app.get('/api/store/bootstrap', (_req, res) => {
-    const db = getServerDb();
-    res.json({
-      products: db.products,
-      settings: db.settings,
-    });
-  });
+  app.get(
+    '/api/customer/portal',
+    requireRole(['customer', 'staff', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const db = getServerDb();
+      const actorId = req.authUser!.identifier.toLowerCase();
+      const actorName = req.authUser!.fullName.toLowerCase();
 
-  app.get('/api/store/orders/:orderNumber', (req, res) => {
-    const orderNum = String(req.params.orderNumber || '').trim().toLowerCase();
-    const db = getServerDb();
-    const found = db.orders.find((o) => o.orderNumber.toLowerCase() === orderNum);
-    if (!found) {
-      res.status(404).json({ error: 'Nomor pesanan tidak ditemukan.' });
-      return;
-    }
-    res.json({
-      orderNumber: found.orderNumber,
-      customerName: found.customerName,
-      city: found.city,
-      paymentMethod: found.paymentMethod,
-      paymentStatus: found.paymentStatus,
-      orderStatus: found.orderStatus,
-      totalAmount: found.totalAmount,
-      items: found.items,
-      createdAt: found.createdAt,
-    });
-  });
+      const activePromos = (Array.isArray(db.websitePromos) ? db.websitePromos : []).filter(
+        (p) => Boolean(p.isActive)
+      );
 
-  app.post('/api/store/orders', (req, res) => {
-    const {
-      customerName,
-      customerEmail,
-      customerPhone,
-      address,
-      city,
-      notes,
-      paymentMethod,
-      items,
-    } = req.body || {};
+      const mySurveys = (Array.isArray(db.customerSurveys) ? db.customerSurveys : []).filter(
+        (s) =>
+          String(s.createdBy || '').toLowerCase() === actorId ||
+          String(s.ptName || '').toLowerCase() === actorName
+      );
 
-    if (
-      typeof customerName !== 'string' ||
-      typeof customerPhone !== 'string' ||
-      typeof address !== 'string' ||
-      !customerName.trim() ||
-      !customerPhone.trim() ||
-      !address.trim() ||
-      !Array.isArray(items) ||
-      items.length === 0
-    ) {
-      res.status(400).json({ error: 'Lengkapi data penerima dan daftar produk pesanan.' });
-      return;
-    }
+      const myComplaints = (Array.isArray(db.customerComplaints) ? db.customerComplaints : []).filter(
+        (c) =>
+          String(c.createdBy || '').toLowerCase() === actorId ||
+          String(c.ptName || '').toLowerCase() === actorName
+      );
 
-    const db = getServerDb();
-    const resolvedItems: { productId: number; name: string; qty: number; unitPrice: number }[] = [];
-    for (const rawItem of items) {
-      const pid = Number(rawItem?.productId);
-      const qty = Math.floor(Number(rawItem?.qty));
-      if (!Number.isFinite(pid) || !Number.isFinite(qty) || qty <= 0) {
-        res.status(400).json({ error: 'Item pesanan tidak valid.' });
-        return;
-      }
-      const prod = db.products.find((p) => p.id === pid);
-      if (!prod) {
-        res.status(404).json({ error: `Produk ID ${pid} tidak ditemukan.` });
-        return;
-      }
-      if (prod.stock < qty) {
-        res.status(400).json({ error: `Stok ${prod.name} tersisa ${prod.stock} unit.` });
-        return;
-      }
-      resolvedItems.push({
-        productId: prod.id,
-        name: prod.name,
-        qty,
-        unitPrice: getEffectivePrice(prod.price, prod.promoDiscount),
+      const myWishlistProductIds = Array.from(
+        new Set(
+          (Array.isArray(db.websiteEngagementEvents) ? db.websiteEngagementEvents : [])
+            .filter(
+              (ev) =>
+                ev.eventType === 'wishlist_add' &&
+                Number(ev.productId) > 0 &&
+                (String(ev.ptName || '').toLowerCase() === actorId ||
+                  String(ev.ptName || '').toLowerCase() === actorName)
+            )
+            .map((ev) => Number(ev.productId))
+        )
+      );
+
+      res.json({
+        settings: db.settings,
+        products: db.products,
+        promos: activePromos,
+        mySurveys,
+        myComplaints,
+        myWishlistProductIds,
       });
     }
+  );
 
-    const subtotal = resolvedItems.reduce((s, i) => s + i.qty * i.unitPrice, 0);
-    const shippingCost = 15000;
-    const totalAmount = subtotal + shippingCost;
-
-    const maxOrderSeq = db.orders.reduce((max, o) => {
-      const match = o.orderNumber.match(/(\d+)$/);
-      return Math.max(max, match ? Number(match[1]) : 1000);
-    }, 1000);
-    const orderNumber = `ORD-2026-${maxOrderSeq + 1}`;
-    const nowMs = Date.now();
-
-    for (const line of resolvedItems) {
-      const prod = db.products.find((p) => p.id === line.productId);
-      if (prod) {
-        prod.stock = Math.max(0, prod.stock - line.qty);
-        prod.totalSold += line.qty;
+  app.post(
+    '/api/customer/events',
+    requireRole(['customer', 'staff', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { eventType, promoId, productId, utm_source, utm_medium, utm_campaign } =
+        req.body || {};
+      const validEvents = ['promo_view', 'promo_click', 'product_view', 'wishlist_add', 'cart_add'];
+      if (!validEvents.includes(eventType)) {
+        res.status(400).json({ error: 'Jenis aktivitas tidak valid.' });
+        return;
       }
-    }
+      const db = getServerDb();
+      const promos = Array.isArray(db.websitePromos) ? db.websitePromos : [];
+      const events = Array.isArray(db.websiteEngagementEvents) ? db.websiteEngagementEvents : [];
+      const promo = promoId ? promos.find((p) => Number(p.id) === Number(promoId)) : undefined;
+      const product = productId ? db.products.find((p) => p.id === Number(productId)) : undefined;
 
-    const cleanEmail = typeof customerEmail === 'string' ? customerEmail.trim().toLowerCase() : '';
-    const cleanPhone = customerPhone.trim();
-    const cleanName = customerName.trim();
-    const cleanCity = typeof city === 'string' && city.trim() ? city.trim() : 'Jakarta';
-    const cleanAddress = address.trim();
-    const cleanPhoneDigits = cleanPhone.replace(/\D/g, '');
+      if (promo) {
+        if (eventType === 'promo_view') promo.viewsCount = Number(promo.viewsCount || 0) + 1;
+        if (eventType === 'promo_click') promo.clicksCount = Number(promo.clicksCount || 0) + 1;
+      }
 
-    let existingCust = db.b2cCustomers.find(
-      (c) =>
-        (cleanEmail && c.email.toLowerCase() === cleanEmail) ||
-        (cleanPhoneDigits && c.phone.replace(/\D/g, '') === cleanPhoneDigits)
-    );
-    if (!existingCust) {
-      existingCust = db.b2cCustomers.find(
-        (c) => c.fullName.trim().toLowerCase() === cleanName.toLowerCase()
-      );
-    }
-
-    let customerId = existingCust?.id;
-    let linkedCustomer = existingCust;
-    if (existingCust) {
-      if (!existingCust.email && cleanEmail) existingCust.email = cleanEmail;
-      if ((!existingCust.address || existingCust.address === '-') && cleanAddress) {
-        existingCust.address = cleanAddress;
-      }
-      if ((!existingCust.city || existingCust.city === '-') && cleanCity) {
-        existingCust.city = cleanCity;
-      }
-      if (!existingCust.phone && cleanPhone) {
-        existingCust.phone = cleanPhone;
-        existingCust.whatsapp = cleanPhone;
-      }
-    } else {
-      const nextCustId = db.b2cCustomers.reduce((m, c) => Math.max(m, c.id), 0) + 1;
-      customerId = nextCustId;
-      linkedCustomer = {
-        id: nextCustId,
-        customerCode: `CUST-B2C-${String(nextCustId).padStart(4, '0')}`,
-        fullName: cleanName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        whatsapp: cleanPhone,
-        address: cleanAddress,
-        city: cleanCity,
-        category: 'Retail',
-        crmStatus: 'Active',
-        manualLoyaltyTier: 'Member Baru',
-        loyaltyHistory: [],
-        internalNotes: `Terdaftar otomatis saat checkout ${orderNumber}`,
-        activities: [],
+      const nextId = events.reduce((m, e) => Math.max(m, Number(e.id) || 0), 0) + 1;
+      const nowMs = Date.now();
+      const record = {
+        id: nextId,
+        eventType,
+        promoId: promo ? Number(promo.id) : undefined,
+        promoCode: promo ? String(promo.code) : undefined,
+        productId: product ? product.id : undefined,
+        productName: product ? product.name : undefined,
+        companyId: undefined,
+        ptName: req.authUser?.identifier || 'pelanggan',
+        utm_source: typeof utm_source === 'string' ? utm_source.trim() : undefined,
+        utm_medium: typeof utm_medium === 'string' ? utm_medium.trim() : undefined,
+        utm_campaign: typeof utm_campaign === 'string' ? utm_campaign.trim() : undefined,
         createdAt: formatNowLabel(),
         createdAtMs: nowMs,
       };
-      db.b2cCustomers.push(linkedCustomer);
+      db.websiteEngagementEvents = [record, ...events];
+      saveServerDb(db);
+      res.status(201).json({ ok: true, event: record });
     }
+  );
 
-    const newOrder = {
-      orderNumber,
-      customerId,
-      customerName: cleanName,
-      customerEmail: cleanEmail,
-      customerPhone: cleanPhone,
-      address: cleanAddress,
-      city: cleanCity,
-      notes: typeof notes === 'string' ? notes.trim() : '',
-      paymentMethod: typeof paymentMethod === 'string' && paymentMethod.trim() ? paymentMethod.trim() : 'QRIS Instant',
-      paymentStatus: 'Menunggu Pembayaran' as const,
-      orderStatus: 'Diproses' as const,
-      totalAmount,
-      items: resolvedItems,
-      createdAt: formatNowLabel(),
-      createdAtMs: nowMs,
-    };
-
-    db.orders.unshift(newOrder);
-    saveServerDb(db);
-    res.status(201).json({ order: newOrder, products: db.products, customer: linkedCustomer });
-  });
-
-  app.post('/api/store/orders/:orderNumber/verify-payment', (req, res) => {
-    const orderNum = String(req.params.orderNumber || '').trim();
-    const db = getServerDb();
-    const order = db.orders.find((o) => o.orderNumber === orderNum);
-    if (!order) {
-      res.status(404).json({ error: 'Order tidak ditemukan.' });
-      return;
-    }
-
-    order.paymentStatus = 'Lunas';
-    if (order.orderStatus === 'Diproses') {
-      order.orderStatus = 'Dikemas Gudang IKEA';
-    }
-
-    const ordPhoneDigits = (order.customerPhone || '').replace(/\D/g, '');
-    const cust = db.b2cCustomers.find(
-      (c) =>
-        (order.customerId && c.id === order.customerId) ||
-        (order.customerEmail && c.email.toLowerCase() === order.customerEmail.toLowerCase()) ||
-        (ordPhoneDigits && c.phone.replace(/\D/g, '') === ordPhoneDigits)
-    );
-    if (cust) {
-      const custPhoneDigits = (cust.phone || '').replace(/\D/g, '');
-      const paidCount = db.orders.filter(
-        (o) =>
-          o.paymentStatus === 'Lunas' &&
-          (o.customerId === cust.id ||
-            (cust.email && o.customerEmail.toLowerCase() === cust.email.toLowerCase()) ||
-            (custPhoneDigits && o.customerPhone.replace(/\D/g, '') === custPhoneDigits))
-      ).length;
-      const autoTier = computeAutoLoyaltyTier(paidCount);
-      const tierRank = { 'Member Baru': 0, Bronze: 1, Silver: 2, Gold: 3 };
-      const currTier = cust.manualLoyaltyTier || 'Member Baru';
-      if (tierRank[autoTier] > tierRank[currTier]) {
-        cust.manualLoyaltyTier = autoTier;
-        cust.loyaltyHistory.unshift({
-          from: currTier,
-          to: autoTier,
-          reason: `Transaksi ${order.orderNumber} berstatus Lunas (${paidCount} trx)`,
-          changedBy: 'Verifikasi Pembayaran',
-          changedAt: formatNowLabel(),
-        });
-      }
-    }
-
-    saveServerDb(db);
-    res.json({ order, customer: cust || null });
-  });
-
-  // =========================================================================
-  // 3. CUSTOMER PORTAL ROUTES (STRICTLY SCOPED TO AUTHENTICATED CUSTOMER)
-  // =========================================================================
-  app.get('/api/customer/portal', requireRole(['customer']), (req: AuthenticatedRequest, res) => {
-    const user = req.authUser!;
-    const db = getServerDb();
-    const emailLower = user.email.toLowerCase();
-
-    const customer =
-      db.b2cCustomers.find(
-        (c) => c.email.toLowerCase() === emailLower || (user.phone && c.phone === user.phone)
-      ) || null;
-
-    const myOrders = db.orders.filter(
-      (o) =>
-        (customer && o.customerId === customer.id) ||
-        o.customerEmail.toLowerCase() === emailLower ||
-        (user.phone && o.customerPhone === user.phone)
-    );
-
-    const myComplaints = db.complaints.filter(
-      (c) =>
-        (customer && c.customerId === customer.id) ||
-        c.customerEmail.toLowerCase() === emailLower
-    );
-
-    const myNotifs = db.complaintNotifications.filter(
-      (n) =>
-        n.targetAudience === 'customer' &&
-        (!n.targetCustomerEmail || n.targetCustomerEmail.toLowerCase() === emailLower)
-    );
-
-    res.json({
-      customer,
-      orders: myOrders,
-      complaints: myComplaints,
-      complaintCategories: db.complaintCategories,
-      notifications: myNotifs,
-      products: db.products,
-      settings: db.settings,
-    });
-  });
-
-  app.post('/api/customer/complaints', requireRole(['customer']), (req: AuthenticatedRequest, res) => {
-    const user = req.authUser!;
-    const { category, title, description, orderNumber, attachmentDataUrl, attachmentName } = req.body || {};
-    if (typeof title !== 'string' || !title.trim() || typeof description !== 'string' || !description.trim()) {
-      res.status(400).json({ error: 'Judul dan deskripsi pengaduan wajib diisi.' });
-      return;
-    }
-
-    const db = getServerDb();
-    const cust = db.b2cCustomers.find((c) => c.email.toLowerCase() === user.email.toLowerCase());
-    const nextId = db.complaints.reduce((m, c) => Math.max(m, c.id), 0) + 1;
-    const complaintNumber = `PNG-2026-${String(nextId).padStart(4, '0')}`;
-    const nowLabel = formatNowLabel();
-    const nowMs = Date.now();
-
-    const created = {
-      id: nextId,
-      complaintNumber,
-      customerId: cust?.id,
-      customerName: cust?.fullName || user.fullName,
-      customerEmail: user.email,
-      customerPhone: cust?.phone || user.phone,
-      category: typeof category === 'string' && category.trim() ? category.trim() : db.complaintCategories[0],
-      title: title.trim(),
-      description: description.trim(),
-      orderNumber: typeof orderNumber === 'string' ? orderNumber : undefined,
-      attachmentDataUrl: typeof attachmentDataUrl === 'string' ? attachmentDataUrl : undefined,
-      attachmentName: typeof attachmentName === 'string' ? attachmentName : undefined,
-      status: 'Baru' as const,
-      priority: 'Sedang' as const,
-      assignedTo: '',
-      solution: '',
-      messages: [],
-      internalNotes: [],
-      createdAt: nowLabel,
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-      resolvedAtMs: null,
-    };
-
-    db.complaints.unshift(created);
-    const nextNotifId = db.complaintNotifications.reduce((m, n) => Math.max(m, n.id), 0) + 1;
-    db.complaintNotifications.unshift({
-      id: nextNotifId,
-      complaintId: nextId,
-      complaintNumber,
-      targetAudience: 'internal',
-      title: 'Pengaduan Baru Masuk',
-      message: `${created.customerName} mengirim ${complaintNumber}: ${created.title}`,
-      isRead: false,
-      createdAt: nowLabel,
-    });
-
-    saveServerDb(db);
-    res.status(201).json({ complaint: created });
-  });
-
-  app.post('/api/customer/complaints/:id/reply', requireRole(['customer']), (req: AuthenticatedRequest, res) => {
-    const user = req.authUser!;
-    const cid = Number(req.params.id);
-    const { message, attachmentDataUrl } = req.body || {};
-    if (typeof message !== 'string' || !message.trim()) {
-      res.status(400).json({ error: 'Pesan balasan wajib diisi.' });
-      return;
-    }
-
-    const db = getServerDb();
-    const cmp = db.complaints.find((c) => c.id === cid);
-    if (!cmp || cmp.customerEmail.toLowerCase() !== user.email.toLowerCase()) {
-      res.status(404).json({ error: 'Pengaduan tidak ditemukan.' });
-      return;
-    }
-
-    const nowLabel = formatNowLabel();
-    const nextMsgId = cmp.messages.reduce((m, msg) => Math.max(m, msg.id), 0) + 1;
-    if (cmp.status === 'Menunggu Balasan Customer') {
-      cmp.status = 'Sedang Diproses';
-    }
-    cmp.updatedAtMs = Date.now();
-    cmp.messages.push({
-      id: nextMsgId,
-      senderRole: 'customer',
-      senderName: user.fullName,
-      message: message.trim(),
-      attachmentDataUrl: typeof attachmentDataUrl === 'string' ? attachmentDataUrl : undefined,
-      createdAt: nowLabel,
-    });
-
-    const nextNotifId = db.complaintNotifications.reduce((m, n) => Math.max(m, n.id), 0) + 1;
-    db.complaintNotifications.unshift({
-      id: nextNotifId,
-      complaintId: cmp.id,
-      complaintNumber: cmp.complaintNumber,
-      targetAudience: 'internal',
-      title: 'Balasan Pelanggan Baru',
-      message: `${user.fullName} membalas ${cmp.complaintNumber}`,
-      isRead: false,
-      createdAt: nowLabel,
-    });
-
-    saveServerDb(db);
-    res.json({ complaint: cmp });
-  });
-
-  app.post('/api/customer/notifications/read-all', requireRole(['customer']), (req: AuthenticatedRequest, res) => {
-    const emailLower = req.authUser!.email.toLowerCase();
-    const db = getServerDb();
-    db.complaintNotifications.forEach((n) => {
+  app.post(
+    '/api/customer/surveys',
+    requireRole(['customer', 'staff', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { csatScore, npsScore, cesScore, comment } = req.body || {};
+      const csat = Number(csatScore);
+      const nps = Number(npsScore);
+      const ces = Number(cesScore);
       if (
-        n.targetAudience === 'customer' &&
-        (!n.targetCustomerEmail || n.targetCustomerEmail.toLowerCase() === emailLower)
+        !Number.isFinite(csat) ||
+        csat < 1 ||
+        csat > 5 ||
+        !Number.isFinite(nps) ||
+        nps < 0 ||
+        nps > 10 ||
+        !Number.isFinite(ces) ||
+        ces < 1 ||
+        ces > 5
       ) {
-        n.isRead = true;
+        res.status(400).json({
+          error: 'Skor survei di luar rentang valid (CSAT 1-5, NPS 0-10, CES 1-5).',
+        });
+        return;
       }
-    });
-    saveServerDb(db);
-    res.json({ ok: true });
-  });
-
-  app.patch('/api/customer/profile', requireRole(['customer']), (req: AuthenticatedRequest, res) => {
-    const authUser = req.authUser!;
-    const { fullName, phone, city, address } = req.body || {};
-    const db = getServerDb();
-    const userRecord = db.users.find((u) => u.id === authUser.id);
-    if (!userRecord) {
-      res.status(404).json({ error: 'Akun pelanggan tidak ditemukan.' });
-      return;
-    }
-
-    const cleanName = typeof fullName === 'string' && fullName.trim() ? fullName.trim() : userRecord.fullName;
-    const cleanPhone = typeof phone === 'string' && phone.trim() ? phone.trim() : userRecord.phone;
-    const cleanCity = typeof city === 'string' && city.trim() ? city.trim() : 'Jakarta';
-    const cleanAddress = typeof address === 'string' && address.trim() ? address.trim() : '-';
-
-    userRecord.fullName = cleanName;
-    userRecord.phone = cleanPhone;
-    userRecord.updatedAt = new Date().toISOString().slice(0, 10);
-
-    const emailLower = userRecord.email.toLowerCase();
-    let customer = db.b2cCustomers.find(
-      (c) => c.email.toLowerCase() === emailLower || (userRecord.phone && c.phone === userRecord.phone)
-    );
-    if (customer) {
-      customer.fullName = cleanName;
-      customer.phone = cleanPhone;
-      customer.whatsapp = cleanPhone;
-      customer.city = cleanCity;
-      customer.address = cleanAddress;
-    } else {
-      const nextCustId = db.b2cCustomers.reduce((m, c) => Math.max(m, c.id), 0) + 1;
-      customer = {
-        id: nextCustId,
-        customerCode: `CUST-B2C-${String(nextCustId).padStart(4, '0')}`,
-        fullName: cleanName,
-        email: emailLower,
-        phone: cleanPhone,
-        whatsapp: cleanPhone,
-        address: cleanAddress,
-        city: cleanCity,
-        category: 'Member Baru',
-        crmStatus: 'Active',
-        manualLoyaltyTier: 'Member Baru',
-        loyaltyHistory: [],
-        internalNotes: 'Profil pelanggan diperbarui melalui Portal Pelanggan',
-        activities: [],
-        createdAt: formatNowLabel(),
-        createdAtMs: Date.now(),
+      const db = getServerDb();
+      const list = Array.isArray(db.customerSurveys) ? db.customerSurveys : [];
+      const nextId = list.reduce((m, s) => Math.max(m, Number(s.id) || 0), 0) + 1;
+      const isoDate = new Date().toISOString().slice(0, 10);
+      const parsedMs = Date.parse(`${isoDate}T12:00:00+07:00`);
+      const record = {
+        id: nextId,
+        companyId: 0,
+        ptName: req.authUser?.fullName || 'Pelanggan Ruangrupa',
+        csatScore: csat,
+        npsScore: nps,
+        cesScore: ces,
+        comment: typeof comment === 'string' ? comment.trim() : '',
+        surveyDate: isoDate,
+        surveyDateMs: Number.isFinite(parsedMs) ? parsedMs : Date.now(),
+        createdBy: req.authUser?.identifier || 'pelanggan',
       };
-      db.b2cCustomers.push(customer);
+      db.customerSurveys = [record, ...list];
+      saveServerDb(db);
+      res.status(201).json({ ok: true, record });
     }
+  );
 
-    saveServerDb(db);
-    res.json({ user: sanitizeUserDto(userRecord), customer });
-  });
+  app.post(
+    '/api/customer/complaints',
+    requireRole(['customer', 'staff', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { category, description } = req.body || {};
+      if (typeof description !== 'string' || description.trim().length < 5) {
+        res.status(400).json({ error: 'Deskripsi keluhan atau pertanyaan minimal 5 karakter.' });
+        return;
+      }
+      const db = getServerDb();
+      const list = Array.isArray(db.customerComplaints) ? db.customerComplaints : [];
+      const nextId = list.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0) + 1;
+      const nowMs = Date.now();
+      const record = {
+        id: nextId,
+        ticketCode: `CMP-TKT-${String(nextId).padStart(4, '0')}`,
+        companyId: 0,
+        ptName: req.authUser?.fullName || 'Pelanggan Ruangrupa',
+        category:
+          typeof category === 'string' && category.trim() ? category.trim() : 'Layanan & Produk',
+        description: description.trim(),
+        status: 'Terbuka',
+        openedAt: formatNowLabel(),
+        openedAtMs: nowMs,
+        resolvedAt: undefined,
+        resolvedAtMs: null,
+        assignedTo: 'A',
+        createdBy: req.authUser?.identifier || 'pelanggan',
+      };
+      db.customerComplaints = [record, ...list];
+      saveServerDb(db);
+      res.status(201).json({ ok: true, record });
+    }
+  );
 
   // =========================================================================
-  // 4. INTERNAL TEAM CRM & ANONYMOUS FEEDBACK ROUTES (ROLE: 'staff')
+  // 2. CRM & WORKSPACE ROUTES (ROLE: 'staff' | 'admin')
   // =========================================================================
-  app.get('/api/internal/crm', requireRole(['staff']), (_req, res) => {
+  app.get('/api/internal/crm', requireRole(['staff', 'admin']), (_req, res) => {
     const db = getServerDb();
     const synced = syncOverdueWorkNotifications(
       db.workSchedules || [],
@@ -897,35 +541,81 @@ export function createApiApp() {
     res.json({ db: sanitizeDbForInternalClient(db) });
   });
 
-  app.put('/api/internal/crm', requireRole(['staff']), (req, res) => {
+  app.put('/api/internal/crm', requireRole(['staff', 'admin']), (req: AuthenticatedRequest, res) => {
     const incoming = req.body?.db;
     if (!incoming || typeof incoming !== 'object') {
       res.status(400).json({ error: 'Payload database CRM tidak valid.' });
       return;
     }
     const db = getServerDb();
-    // Never allow staff sync to mutate users/roles/passwords
+    const isAdminActor = req.authUser?.role === 'admin';
+    const existingById = new Map(db.b2bCompanies.map((c) => [c.id, c]));
+
+    // Never allow CRM sync to mutate users/roles/passwords
     if (Array.isArray(incoming.products)) db.products = incoming.products;
-    if (Array.isArray(incoming.orders)) db.orders = incoming.orders;
     if (Array.isArray(incoming.b2bCompanies)) {
       db.b2bCompanies = incoming.b2bCompanies.map((comp: Record<string, unknown>) => {
         const isCust = Boolean(comp?.isCustomer);
+        const compId = Number(comp?.id);
+        const prev = existingById.get(compId);
+        const typedComp = comp as unknown as (typeof db.b2bCompanies)[number];
         return {
-          ...(comp as unknown as (typeof db.b2bCompanies)[number]),
-          // Strict rule: prospects cannot store purchase orders until approved as official client
+          ...typedComp,
+          // Preserve admin-only Gold 15% approval flag unless caller is admin
+          approvedGoldDiscount15: isAdminActor
+            ? typedComp.approvedGoldDiscount15
+            : prev?.approvedGoldDiscount15,
+          approvedGoldDiscountBy: isAdminActor
+            ? typedComp.approvedGoldDiscountBy
+            : prev?.approvedGoldDiscountBy,
+          approvedGoldDiscountAt: isAdminActor
+            ? typedComp.approvedGoldDiscountAt
+            : prev?.approvedGoldDiscountAt,
+          // Strict rule: prospects cannot store contract orders until approved as official client
           orders: isCust && Array.isArray(comp?.orders) ? comp.orders : [],
         };
       });
     }
     if (Array.isArray(incoming.b2bDiscounts)) db.b2bDiscounts = incoming.b2bDiscounts;
-    if (Array.isArray(incoming.b2cCustomers)) db.b2cCustomers = incoming.b2cCustomers;
-    if (Array.isArray(incoming.complaints)) db.complaints = incoming.complaints;
-    if (Array.isArray(incoming.complaintCategories)) db.complaintCategories = incoming.complaintCategories;
-    if (Array.isArray(incoming.complaintNotifications)) {
-      db.complaintNotifications = incoming.complaintNotifications;
-    }
     if (Array.isArray(incoming.workSchedules)) {
       db.workSchedules = incoming.workSchedules;
+    }
+    if (Array.isArray(incoming.marketingCosts) && isAdminActor) {
+      db.marketingCosts = incoming.marketingCosts;
+    }
+    if (incoming.loyaltyConfig && typeof incoming.loyaltyConfig === 'object' && isAdminActor) {
+      db.loyaltyConfig = { ...db.loyaltyConfig, ...incoming.loyaltyConfig };
+    }
+    if (Array.isArray(incoming.couponRedemptions)) {
+      db.couponRedemptions = incoming.couponRedemptions;
+    }
+    if (Array.isArray(incoming.emailCampaigns)) {
+      db.emailCampaigns = incoming.emailCampaigns;
+    }
+    if (Array.isArray(incoming.websitePromos)) {
+      db.websitePromos = incoming.websitePromos;
+    }
+    if (Array.isArray(incoming.websiteEngagementEvents)) {
+      db.websiteEngagementEvents = incoming.websiteEngagementEvents;
+    }
+    if (Array.isArray(incoming.customerSurveys)) {
+      db.customerSurveys = incoming.customerSurveys;
+    }
+    if (Array.isArray(incoming.customerComplaints)) {
+      db.customerComplaints = incoming.customerComplaints;
+    }
+    if (
+      incoming.earlyWarningThresholds &&
+      typeof incoming.earlyWarningThresholds === 'object' &&
+      isAdminActor
+    ) {
+      db.earlyWarningThresholds = {
+        ...db.earlyWarningThresholds,
+        ...incoming.earlyWarningThresholds,
+      };
+    }
+    if (Array.isArray(incoming.earlyWarningCases)) {
+      db.earlyWarningCases = incoming.earlyWarningCases;
     }
     if (incoming.settings && typeof incoming.settings === 'object') {
       db.settings = { ...db.settings, ...incoming.settings };
@@ -944,7 +634,7 @@ export function createApiApp() {
     res.json({ db: sanitizeDbForInternalClient(db) });
   });
 
-  app.post('/api/internal/reset', requireRole(['staff']), (_req, res) => {
+  app.post('/api/internal/reset', requireRole(['staff', 'admin']), (_req, res) => {
     const currentDb = getServerDb();
     const freshOperational = buildInitialServerDb(Date.now());
     freshOperational.users = currentDb.users;
@@ -952,7 +642,581 @@ export function createApiApp() {
     res.json({ db: sanitizeDbForInternalClient(freshOperational) });
   });
 
-  app.post('/api/internal/feedback', requireRole(['staff']), (req, res) => {
+  // =========================================================================
+  // 2B. CRM KPI & ENGAGEMENT ROUTES (STAFF & ADMIN WITH RBAC)
+  // =========================================================================
+  app.patch('/api/crm/companies/:id/source', requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const companyId = Number(req.params.id);
+    const { customerSource, firstTouchAttribution, lastTouchAttribution, campaignName, reason } =
+      req.body || {};
+    if (typeof customerSource !== 'string' || !customerSource.trim()) {
+      res.status(400).json({ error: 'Sumber customer wajib dipilih.' });
+      return;
+    }
+    const db = getServerDb();
+    const company = db.b2bCompanies.find((c) => c.id === companyId);
+    if (!company) {
+      res.status(404).json({ error: 'Data perusahaan/pelanggan tidak ditemukan.' });
+      return;
+    }
+    const prevSource = company.customerSource || 'Belum Diketahui';
+    const nextSource = customerSource.trim() as typeof company.customerSource;
+    const nowMs = Date.now();
+    const history = Array.isArray(company.sourceHistory) ? [...company.sourceHistory] : [];
+    const nextHistId = history.reduce((m, h) => Math.max(m, h.id), 0) + 1;
+    history.unshift({
+      id: nextHistId,
+      previousSource: prevSource,
+      nextSource: String(nextSource),
+      reason: typeof reason === 'string' && reason.trim() ? reason.trim() : 'Koreksi sumber oleh Admin',
+      editedBy: req.authUser?.identifier || '@admin',
+      editedAt: formatNowLabel(),
+      editedAtMs: nowMs,
+    });
+    company.customerSource = nextSource;
+    if (typeof firstTouchAttribution === 'string' && firstTouchAttribution.trim()) {
+      company.firstTouchAttribution = firstTouchAttribution.trim();
+    }
+    if (typeof lastTouchAttribution === 'string' && lastTouchAttribution.trim()) {
+      company.lastTouchAttribution = lastTouchAttribution.trim();
+    }
+    if (typeof campaignName === 'string') {
+      company.campaignName = campaignName.trim();
+    }
+    company.sourceHistory = history;
+    saveServerDb(db);
+    res.json({ ok: true, company, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/marketing-costs', requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const { channel, campaignName, periodDate, amountIdr, notes } = req.body || {};
+    const numAmount = Number(amountIdr);
+    if (typeof channel !== 'string' || !channel.trim()) {
+      res.status(400).json({ error: 'Kanal akuisisi wajib dipilih.' });
+      return;
+    }
+    if (!Number.isFinite(numAmount) || numAmount < 0) {
+      res.status(400).json({ error: 'Nominal biaya akuisisi tidak valid.' });
+      return;
+    }
+    const db = getServerDb();
+    const list = Array.isArray(db.marketingCosts) ? db.marketingCosts : [];
+    const nextId = list.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+    const isoDate =
+      typeof periodDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(periodDate)
+        ? periodDate
+        : new Date().toISOString().slice(0, 10);
+    const parsedMs = Date.parse(`${isoDate}T12:00:00+07:00`);
+    const record = {
+      id: nextId,
+      channel: channel.trim(),
+      campaignName: typeof campaignName === 'string' ? campaignName.trim() : '',
+      periodDate: isoDate,
+      periodDateMs: Number.isFinite(parsedMs) ? parsedMs : Date.now(),
+      amountIdr: Math.round(numAmount),
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      createdBy: req.authUser?.identifier || '@admin',
+      createdAt: formatNowLabel(),
+    };
+    db.marketingCosts = [record, ...list];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, record, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.delete('/api/crm/marketing-costs/:id', requireRole(['admin']), (req, res) => {
+    const id = Number(req.params.id);
+    const db = getServerDb();
+    db.marketingCosts = (db.marketingCosts || []).filter((r) => Number(r.id) !== id);
+    saveServerDb(db);
+    res.json({ ok: true, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.put('/api/crm/loyalty-config', requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const incoming = req.body?.loyaltyConfig;
+    if (!incoming || typeof incoming !== 'object') {
+      res.status(400).json({ error: 'Konfigurasi loyalitas tidak valid.' });
+      return;
+    }
+    const db = getServerDb();
+    const recencyWeight = Number(incoming.recencyWeight ?? db.loyaltyConfig.recencyWeight);
+    const frequencyWeight = Number(incoming.frequencyWeight ?? db.loyaltyConfig.frequencyWeight);
+    const monetaryWeight = Number(incoming.monetaryWeight ?? db.loyaltyConfig.monetaryWeight);
+    if (recencyWeight + frequencyWeight + monetaryWeight !== 100) {
+      res.status(400).json({ error: 'Total bobot Recency + Frequency + Monetary harus 100%.' });
+      return;
+    }
+    db.loyaltyConfig = {
+      ...db.loyaltyConfig,
+      ...incoming,
+      recencyWeight,
+      frequencyWeight,
+      monetaryWeight,
+      updatedAt: formatNowLabel(),
+      updatedBy: req.authUser?.identifier || '@admin',
+    };
+    saveServerDb(db);
+    res.json({ ok: true, loyaltyConfig: db.loyaltyConfig, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post(
+    '/api/crm/companies/:id/approve-gold-discount',
+    requireRole(['admin']),
+    (req: AuthenticatedRequest, res) => {
+      const companyId = Number(req.params.id);
+      const approve = Boolean(req.body?.approve);
+      const db = getServerDb();
+      const company = db.b2bCompanies.find((c) => c.id === companyId);
+      if (!company) {
+        res.status(404).json({ error: 'Pelanggan tidak ditemukan.' });
+        return;
+      }
+      if (approve && !db.loyaltyConfig?.gold15DiscountEnabledByAdmin) {
+        res.status(400).json({
+          error:
+            'Aktifkan aturan bisnis Diskon 15% Gold pada konfigurasi loyalitas terlebih dahulu.',
+        });
+        return;
+      }
+      company.approvedGoldDiscount15 = approve;
+      company.approvedGoldDiscountBy = approve ? req.authUser?.identifier || '@admin' : undefined;
+      company.approvedGoldDiscountAt = approve ? formatNowLabel() : undefined;
+      if (approve) {
+        company.discountPercent = 15;
+        company.discountCode = 'GOLD-LOYALTY-15';
+        company.discountNote = `Diskon khusus 15% pelanggan Gold disetujui oleh ${
+          req.authUser?.identifier || '@admin'
+        }`;
+        company.discountedValueIdr = Math.round(company.estimatedValueIdr * 0.85);
+      } else if (company.discountCode === 'GOLD-LOYALTY-15') {
+        company.discountPercent = 0;
+        company.discountCode = '';
+        company.discountNote = '';
+        company.discountedValueIdr = company.estimatedValueIdr;
+      }
+      saveServerDb(db);
+      res.json({ ok: true, company, db: sanitizeDbForInternalClient(db) });
+    }
+  );
+
+  app.post('/api/crm/coupons', requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const { code, title, kind, targetTier, companyId, discountPercent } = req.body || {};
+    if (typeof code !== 'string' || !code.trim() || typeof title !== 'string' || !title.trim()) {
+      res.status(400).json({ error: 'Kode dan judul kupon/reward wajib diisi.' });
+      return;
+    }
+    const db = getServerDb();
+    const company = db.b2bCompanies.find((c) => c.id === Number(companyId));
+    if (!company) {
+      res.status(404).json({ error: 'Pelanggan penerima kupon tidak ditemukan.' });
+      return;
+    }
+    const list = Array.isArray(db.couponRedemptions) ? db.couponRedemptions : [];
+    const nextId = list.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+    const nowMs = Date.now();
+    const record = {
+      id: nextId,
+      code: code.trim().toUpperCase(),
+      title: title.trim(),
+      kind: kind === 'reward' ? 'reward' : 'discount',
+      targetTier: targetTier || 'ALL',
+      companyId: company.id,
+      ptName: company.ptName,
+      discountPercent: Math.min(80, Math.max(0, Number(discountPercent) || 0)),
+      status: 'Diterbitkan',
+      requiresAdminApproval: true,
+      approvedByAdmin: req.authUser?.identifier || '@admin',
+      approvedAt: formatNowLabel(),
+      issuedAt: formatNowLabel(),
+      issuedAtMs: nowMs,
+      redeemedAt: undefined,
+      redeemedAtMs: null,
+    };
+    db.couponRedemptions = [record, ...list];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, record, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/coupons/:id/redeem', requireRole(['staff', 'admin']), (req, res) => {
+    const couponId = Number(req.params.id);
+    const { orderNumber } = req.body || {};
+    const db = getServerDb();
+    const target = (db.couponRedemptions || []).find((c) => Number(c.id) === couponId);
+    if (!target) {
+      res.status(404).json({ error: 'Kupon / reward tidak ditemukan.' });
+      return;
+    }
+    target.status = 'Digunakan';
+    target.orderNumber = typeof orderNumber === 'string' ? orderNumber.trim() : '';
+    target.redeemedAt = formatNowLabel();
+    target.redeemedAtMs = Date.now();
+    saveServerDb(db);
+    res.json({ ok: true, record: target, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/email-campaigns', requireRole(['staff', 'admin']), (req: AuthenticatedRequest, res) => {
+    const {
+      name,
+      subject,
+      targetSegment,
+      targetProductCategory,
+      recipientCompanyIds,
+      sentCount,
+      failedCount,
+      openedCount,
+      clickedCount,
+      respondedCount,
+      unsubscribedCount,
+      convertedCount,
+      trackingSupported,
+      notes,
+    } = req.body || {};
+    if (typeof name !== 'string' || !name.trim() || typeof subject !== 'string' || !subject.trim()) {
+      res.status(400).json({ error: 'Nama kampanye dan subjek email wajib diisi.' });
+      return;
+    }
+    const db = getServerDb();
+    const list = Array.isArray(db.emailCampaigns) ? db.emailCampaigns : [];
+    const nextId = list.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+    const nowMs = Date.now();
+    const recipients = Array.isArray(recipientCompanyIds)
+      ? recipientCompanyIds.map((x) => Number(x)).filter((n) => Number.isFinite(n))
+      : [];
+    const sCount = Math.max(0, Number(sentCount ?? recipients.length) || 0);
+    const record = {
+      id: nextId,
+      campaignCode: `CMP-${new Date(nowMs).getFullYear()}-${String(nextId).padStart(3, '0')}`,
+      name: name.trim(),
+      subject: subject.trim(),
+      targetSegment: targetSegment || 'ALL',
+      targetProductCategory: typeof targetProductCategory === 'string' ? targetProductCategory.trim() : '',
+      recipientCompanyIds: recipients,
+      sentCount: sCount,
+      failedCount: Math.max(0, Number(failedCount) || 0),
+      openedCount: trackingSupported ? Math.min(sCount, Math.max(0, Number(openedCount) || 0)) : 0,
+      clickedCount: trackingSupported ? Math.min(sCount, Math.max(0, Number(clickedCount) || 0)) : 0,
+      respondedCount: Math.min(sCount, Math.max(0, Number(respondedCount) || 0)),
+      unsubscribedCount: Math.min(sCount, Math.max(0, Number(unsubscribedCount) || 0)),
+      convertedCount: Math.min(sCount, Math.max(0, Number(convertedCount) || 0)),
+      trackingSupported: Boolean(trackingSupported),
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      createdBy: req.authUser?.identifier || 'Staff',
+      sentAt: formatNowLabel(),
+      sentAtMs: nowMs,
+    };
+    db.emailCampaigns = [record, ...list];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, record, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.patch('/api/crm/email-campaigns/:id/metrics', requireRole(['staff', 'admin']), (req, res) => {
+    const id = Number(req.params.id);
+    const db = getServerDb();
+    const camp = (db.emailCampaigns || []).find((c) => Number(c.id) === id);
+    if (!camp) {
+      res.status(404).json({ error: 'Kampanye email tidak ditemukan.' });
+      return;
+    }
+    const patch = req.body || {};
+    for (const field of [
+      'sentCount',
+      'failedCount',
+      'openedCount',
+      'clickedCount',
+      'respondedCount',
+      'unsubscribedCount',
+      'convertedCount',
+    ]) {
+      if (field in patch && Number.isFinite(Number(patch[field]))) {
+        camp[field] = Math.max(0, Number(patch[field]));
+      }
+    }
+    if ('trackingSupported' in patch) {
+      camp.trackingSupported = Boolean(patch.trackingSupported);
+    }
+    saveServerDb(db);
+    res.json({ ok: true, record: camp, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/website-promos', requireRole(['admin']), (req, res) => {
+    const { code, title, description, targetTier, discountPercent } = req.body || {};
+    if (typeof code !== 'string' || !code.trim() || typeof title !== 'string' || !title.trim()) {
+      res.status(400).json({ error: 'Kode dan judul promo website wajib diisi.' });
+      return;
+    }
+    const db = getServerDb();
+    const list = Array.isArray(db.websitePromos) ? db.websitePromos : [];
+    const nextId = list.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+    const nowMs = Date.now();
+    const promo = {
+      id: nextId,
+      code: code.trim().toUpperCase(),
+      title: title.trim(),
+      description: typeof description === 'string' ? description.trim() : '',
+      targetTier: targetTier || 'ALL',
+      discountPercent: Math.min(80, Math.max(0, Number(discountPercent) || 0)),
+      isActive: true,
+      viewsCount: 0,
+      clicksCount: 0,
+      redemptionsCount: 0,
+      createdAt: formatNowLabel(),
+      createdAtMs: nowMs,
+    };
+    db.websitePromos = [promo, ...list];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, promo, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/website-events', requireRole(['staff', 'admin']), (req, res) => {
+    const {
+      eventType,
+      promoId,
+      productId,
+      companyId,
+      utm_source,
+      utm_medium,
+      utm_campaign,
+      linkedOrderNumber,
+    } = req.body || {};
+    const validEvents = ['promo_view', 'promo_click', 'product_view', 'wishlist_add', 'cart_add'];
+    if (!validEvents.includes(eventType)) {
+      res.status(400).json({ error: 'Jenis event website tidak valid.' });
+      return;
+    }
+    const db = getServerDb();
+    const promos = Array.isArray(db.websitePromos) ? db.websitePromos : [];
+    const events = Array.isArray(db.websiteEngagementEvents) ? db.websiteEngagementEvents : [];
+    const promo = promoId ? promos.find((p) => Number(p.id) === Number(promoId)) : undefined;
+    const product = productId ? db.products.find((p) => p.id === Number(productId)) : undefined;
+    const company = companyId ? db.b2bCompanies.find((c) => c.id === Number(companyId)) : undefined;
+
+    if (promo) {
+      if (eventType === 'promo_view') promo.viewsCount = Number(promo.viewsCount || 0) + 1;
+      if (eventType === 'promo_click') promo.clicksCount = Number(promo.clicksCount || 0) + 1;
+      if (linkedOrderNumber) promo.redemptionsCount = Number(promo.redemptionsCount || 0) + 1;
+    }
+
+    const nextId = events.reduce((m, e) => Math.max(m, Number(e.id) || 0), 0) + 1;
+    const nowMs = Date.now();
+    const record = {
+      id: nextId,
+      eventType,
+      promoId: promo ? Number(promo.id) : undefined,
+      promoCode: promo ? String(promo.code) : undefined,
+      productId: product ? product.id : undefined,
+      productName: product ? product.name : undefined,
+      companyId: company ? company.id : undefined,
+      ptName: company ? company.ptName : undefined,
+      utm_source: typeof utm_source === 'string' ? utm_source.trim() : undefined,
+      utm_medium: typeof utm_medium === 'string' ? utm_medium.trim() : undefined,
+      utm_campaign: typeof utm_campaign === 'string' ? utm_campaign.trim() : undefined,
+      linkedOrderNumber:
+        company && typeof linkedOrderNumber === 'string' && linkedOrderNumber.trim()
+          ? linkedOrderNumber.trim()
+          : undefined,
+      createdAt: formatNowLabel(),
+      createdAtMs: nowMs,
+    };
+    db.websiteEngagementEvents = [record, ...events];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, event: record, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/surveys', requireRole(['staff', 'admin']), (req: AuthenticatedRequest, res) => {
+    const { companyId, csatScore, npsScore, cesScore, comment, surveyDate } = req.body || {};
+    const db = getServerDb();
+    const company = db.b2bCompanies.find((c) => c.id === Number(companyId));
+    if (!company) {
+      res.status(404).json({ error: 'Pelanggan responden survei tidak ditemukan.' });
+      return;
+    }
+    const csat = Number(csatScore);
+    const nps = Number(npsScore);
+    const ces = Number(cesScore);
+    if (
+      !Number.isFinite(csat) ||
+      csat < 1 ||
+      csat > 5 ||
+      !Number.isFinite(nps) ||
+      nps < 0 ||
+      nps > 10 ||
+      !Number.isFinite(ces) ||
+      ces < 1 ||
+      ces > 5
+    ) {
+      res.status(400).json({ error: 'Skor survei di luar rentang valid (CSAT 1-5, NPS 0-10, CES 1-5).' });
+      return;
+    }
+    const list = Array.isArray(db.customerSurveys) ? db.customerSurveys : [];
+    const nextId = list.reduce((m, s) => Math.max(m, Number(s.id) || 0), 0) + 1;
+    const isoDate =
+      typeof surveyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(surveyDate)
+        ? surveyDate
+        : new Date().toISOString().slice(0, 10);
+    const parsedMs = Date.parse(`${isoDate}T12:00:00+07:00`);
+    const record = {
+      id: nextId,
+      companyId: company.id,
+      ptName: company.ptName,
+      csatScore: csat,
+      npsScore: nps,
+      cesScore: ces,
+      comment: typeof comment === 'string' ? comment.trim() : '',
+      surveyDate: isoDate,
+      surveyDateMs: Number.isFinite(parsedMs) ? parsedMs : Date.now(),
+      createdBy: req.authUser?.identifier || 'Staff',
+    };
+    db.customerSurveys = [record, ...list];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, record, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/crm/complaints', requireRole(['staff', 'admin']), (req: AuthenticatedRequest, res) => {
+    const { companyId, category, description, assignedTo } = req.body || {};
+    const db = getServerDb();
+    const company = db.b2bCompanies.find((c) => c.id === Number(companyId));
+    if (!company) {
+      res.status(404).json({ error: 'Pelanggan terkait keluhan tidak ditemukan.' });
+      return;
+    }
+    if (typeof description !== 'string' || description.trim().length < 5) {
+      res.status(400).json({ error: 'Deskripsi keluhan minimal 5 karakter.' });
+      return;
+    }
+    const list = Array.isArray(db.customerComplaints) ? db.customerComplaints : [];
+    const nextId = list.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0) + 1;
+    const nowMs = Date.now();
+    const record = {
+      id: nextId,
+      ticketCode: `CMP-TKT-${String(nextId).padStart(4, '0')}`,
+      companyId: company.id,
+      ptName: company.ptName,
+      category: typeof category === 'string' && category.trim() ? category.trim() : 'Layanan & Produk',
+      description: description.trim(),
+      status: 'Terbuka',
+      openedAt: formatNowLabel(),
+      openedAtMs: nowMs,
+      resolvedAt: undefined,
+      resolvedAtMs: null,
+      assignedTo:
+        typeof assignedTo === 'string' && assignedTo.trim()
+          ? assignedTo.trim()
+          : company.assignedStaff || req.authUser?.identifier || 'A',
+    };
+    db.customerComplaints = [record, ...list];
+    saveServerDb(db);
+    res.status(201).json({ ok: true, record, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.patch('/api/crm/complaints/:id', requireRole(['staff', 'admin']), (req, res) => {
+    const id = Number(req.params.id);
+    const { status } = req.body || {};
+    if (!['Terbuka', 'Diproses', 'Selesai'].includes(status)) {
+      res.status(400).json({ error: 'Status keluhan harus Terbuka, Diproses, atau Selesai.' });
+      return;
+    }
+    const db = getServerDb();
+    const ticket = (db.customerComplaints || []).find((c) => Number(c.id) === id);
+    if (!ticket) {
+      res.status(404).json({ error: 'Tiket keluhan tidak ditemukan.' });
+      return;
+    }
+    ticket.status = status;
+    if (status === 'Selesai') {
+      ticket.resolvedAt = formatNowLabel();
+      ticket.resolvedAtMs = Date.now();
+    } else {
+      ticket.resolvedAt = undefined;
+      ticket.resolvedAtMs = null;
+    }
+    saveServerDb(db);
+    res.json({ ok: true, record: ticket, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.put('/api/crm/early-warning/thresholds', requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const incoming = req.body?.thresholds;
+    if (!incoming || typeof incoming !== 'object') {
+      res.status(400).json({ error: 'Konfigurasi batas peringatan tidak valid.' });
+      return;
+    }
+    const db = getServerDb();
+    db.earlyWarningThresholds = {
+      ...db.earlyWarningThresholds,
+      furnitureInactivityDays: Math.max(60, Number(incoming.furnitureInactivityDays) || 180),
+      loyalInactivityDays: Math.max(45, Number(incoming.loyalInactivityDays) || 120),
+      frequencyDropPct: Math.max(5, Math.min(95, Number(incoming.frequencyDropPct) || 30)),
+      retentionDropPct: Math.max(1, Math.min(90, Number(incoming.retentionDropPct) || 10)),
+      emailOpenDropPct: Math.max(5, Math.min(95, Number(incoming.emailOpenDropPct) || 25)),
+      complaintSpikePct: Math.max(5, Math.min(200, Number(incoming.complaintSpikePct) || 25)),
+      updatedAt: formatNowLabel(),
+      updatedBy: req.authUser?.identifier || '@admin',
+    };
+    saveServerDb(db);
+    res.json({ ok: true, thresholds: db.earlyWarningThresholds, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.patch('/api/crm/early-warning/cases', requireRole(['staff', 'admin']), (req: AuthenticatedRequest, res) => {
+    const {
+      alertKey,
+      companyId,
+      companyName,
+      issueType,
+      decliningIndicator,
+      prevValue,
+      currValue,
+      pctChange,
+      severity,
+      recommendedAction,
+      handlingStatus,
+      handlingNotes,
+    } = req.body || {};
+    if (typeof alertKey !== 'string' || !alertKey.trim()) {
+      res.status(400).json({ error: 'Kunci peringatan (alertKey) wajib disertakan.' });
+      return;
+    }
+    if (!['Baru', 'Ditindaklanjuti', 'Selesai', 'Diabaikan'].includes(handlingStatus)) {
+      res.status(400).json({ error: 'Status penanganan peringatan tidak valid.' });
+      return;
+    }
+    const db = getServerDb();
+    const list = Array.isArray(db.earlyWarningCases) ? [...db.earlyWarningCases] : [];
+    const nowMs = Date.now();
+    const existingIdx = list.findIndex((c) => c.alertKey === alertKey);
+    if (existingIdx >= 0) {
+      list[existingIdx] = {
+        ...list[existingIdx],
+        handlingStatus,
+        handlingNotes: typeof handlingNotes === 'string' ? handlingNotes.trim() : String(list[existingIdx].handlingNotes || ''),
+        updatedBy: req.authUser?.identifier || 'Staff',
+        updatedAtMs: nowMs,
+      };
+    } else {
+      const nextId = list.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0) + 1;
+      list.unshift({
+        id: nextId,
+        alertKey: alertKey.trim(),
+        companyId: Number(companyId) || 0,
+        companyName: typeof companyName === 'string' ? companyName : '-',
+        issueType: typeof issueType === 'string' ? issueType : '-',
+        decliningIndicator: typeof decliningIndicator === 'string' ? decliningIndicator : '-',
+        prevValue: typeof prevValue === 'string' ? prevValue : '-',
+        currValue: typeof currValue === 'string' ? currValue : '-',
+        pctChange: typeof pctChange === 'number' ? pctChange : null,
+        severity: ['Informasi', 'Warning', 'Critical'].includes(severity) ? severity : 'Warning',
+        recommendedAction: typeof recommendedAction === 'string' ? recommendedAction : '',
+        alertDate: formatNowLabel(),
+        alertDateMs: nowMs,
+        handlingStatus,
+        handlingNotes: typeof handlingNotes === 'string' ? handlingNotes.trim() : '',
+        updatedBy: req.authUser?.identifier || 'Staff',
+        updatedAtMs: nowMs,
+      });
+    }
+    db.earlyWarningCases = list;
+    saveServerDb(db);
+    res.json({ ok: true, db: sanitizeDbForInternalClient(db) });
+  });
+
+  app.post('/api/internal/feedback', requireRole(['staff', 'admin']), (req, res) => {
     const { title, category, message } = req.body || {};
     if (typeof title !== 'string' || title.trim().length < 3 || title.trim().length > 140) {
       res.status(400).json({ error: 'Judul masukan wajib diisi (3 - 140 karakter).' });
@@ -985,7 +1249,7 @@ export function createApiApp() {
   });
 
   // =========================================================================
-  // 5. ADMIN DASHBOARD ROUTES (STRICTLY 4 EXCLUSIVE FUNCTIONS, ROLE: 'admin')
+  // 3. ADMIN EXECUTIVE ROUTES (ROLE: 'admin')
   // =========================================================================
   app.get('/api/admin/sales', requireRole(['admin']), (req, res) => {
     const rawPeriod = String(req.query.period || 'all');
@@ -1085,11 +1349,11 @@ export function createApiApp() {
       email:
         typeof email === 'string' && email.trim()
           ? email.trim().toLowerCase()
-          : `${cleanUsername.toLowerCase()}@ikea-crm.id`,
+          : `${cleanUsername.toLowerCase()}@ruangrupaproperti.id`,
       phone: typeof phone === 'string' && phone.trim() ? phone.trim() : '-',
       role: 'staff',
-      department: typeof department === 'string' && department.trim() ? department.trim() : 'Operasional CRM',
-      position: typeof position === 'string' && position.trim() ? position.trim() : 'Staff Tim Internal',
+      department: typeof department === 'string' && department.trim() ? department.trim() : 'Advisory & Valuasi',
+      position: typeof position === 'string' && position.trim() ? position.trim() : 'Konsultan Properti',
       monthlyTaskTarget: Math.max(1, Math.round(Number(monthlyTaskTarget) || 8)),
       status: 'Active',
       passwordSalt: salt,
@@ -1333,7 +1597,7 @@ export function createApiApp() {
   });
 
   // =========================================================================
-  // 5. GITHUB SYNC & CODE BUNDLE EXPORT ROUTES
+  // 4. GITHUB SYNC & CODE BUNDLE EXPORT ROUTES
   // =========================================================================
   app.get('/api/github/status', (_req, res) => {
     const cfg = getGithubConfig();

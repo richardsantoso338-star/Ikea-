@@ -69,15 +69,15 @@ export default function AnonymousFeedbackModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3.5"
+      className="fixed inset-0 z-[90] bg-black/55 backdrop-blur-sm flex items-center justify-center p-3.5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="anon-feedback-title"
     >
       <div
-        className={`w-full max-w-lg rounded-2xl border ${t.border} ${t.surface} shadow-2xl overflow-hidden flex flex-col max-h-[86dvh]`}
+        className={`w-full max-w-lg rounded-2xl border ${t.border} ${t.surface} ${t.text} shadow-2xl overflow-hidden flex flex-col max-h-[86dvh]`}
       >
-        <div className="px-4 py-3 border-b border-white/10 bg-[#0058A3] text-white flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3 border-b border-[#DDD4C4] dark:border-[#3A332A] bg-[#2B2620] text-[#FAF8F4] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -88,13 +88,13 @@ export default function AnonymousFeedbackModal({
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <MessageSquarePlus className="w-4 h-4 text-[#FFDB00] shrink-0" />
+            <MessageSquarePlus className="w-4 h-4 text-[#C59B6D] shrink-0" />
             <div className="min-w-0">
               <h3 id="anon-feedback-title" className="text-sm font-extrabold truncate">
                 Masukan untuk Perusahaan
               </h3>
-              <p className="text-[10px] text-white/80 truncate">
-                Saluran aspirasi anonim tim internal IKEA Indonesia
+              <p className="text-[10px] text-[#E2D7C5] truncate">
+                Saluran aspirasi anonim tim internal Ruangrupa Properti
               </p>
             </div>
           </div>
@@ -110,12 +110,12 @@ export default function AnonymousFeedbackModal({
         </div>
 
         <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
-          <div
-            className={`p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 flex items-start gap-2.5 text-xs`}
-          >
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-xl border border-emerald-600/35 bg-emerald-500/10 flex items-start gap-2.5 text-xs">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
-              <p className="font-bold text-emerald-400">100% Anonim & Terpisah dari Akun Anda</p>
+              <p className="font-bold text-emerald-800 dark:text-emerald-400">
+                100% Anonim &amp; Terpisah dari Akun Anda
+              </p>
               <p className={`text-[11px] leading-relaxed ${t.textSec}`}>
                 Sistem tidak meminta dan tidak menyimpan nama, username, email, maupun ID karyawan
                 pengirim. Admin hanya menerima judul, kategori, isi pesan, dan tanggal kirim.
@@ -124,12 +124,12 @@ export default function AnonymousFeedbackModal({
           </div>
 
           {confirmation ? (
-            <div className={`p-4 rounded-xl border border-[#0058A3]/45 ${t.surfaceVar} space-y-3 text-center`}>
-              <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto" />
+            <div className={`p-4 rounded-xl border border-[#9A6B3F]/45 ${t.surfaceVar} space-y-3 text-center`}>
+              <CheckCircle2 className="w-9 h-9 text-emerald-600 dark:text-emerald-400 mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-extrabold">Masukan Anonim Berhasil Dikirim</p>
                 <p className={`text-xs ${t.textSec}`}>
-                  Terima kasih atas kontribusi Anda untuk kemajuan perusahaan.
+                  Terima kasih atas kontribusi Anda untuk kemajuan Ruangrupa Properti.
                 </p>
                 <p className={`text-[11px] font-mono tabular-nums ${t.primary}`}>
                   Kode Arsip: {confirmation.id} · {confirmation.createdAt}
@@ -149,7 +149,7 @@ export default function AnonymousFeedbackModal({
                     setConfirmation(null);
                     onClose();
                   }}
-                  className="px-4 py-2 rounded-xl bg-[#FFDB00] text-[#111111] text-xs font-extrabold whitespace-nowrap"
+                  className="px-4 py-2 rounded-xl bg-[#9A6B3F] hover:bg-[#825832] text-[#FAF8F4] text-xs font-extrabold whitespace-nowrap"
                 >
                   Selesai
                 </button>
@@ -158,7 +158,7 @@ export default function AnonymousFeedbackModal({
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3 text-xs">
               {errorMsg && (
-                <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/35 text-red-400 text-[11px]">
+                <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-600/35 text-red-700 dark:text-red-400 text-[11px]">
                   {errorMsg}
                 </div>
               )}
@@ -173,7 +173,7 @@ export default function AnonymousFeedbackModal({
                   onChange={(e) => setTitle(e.target.value)}
                   maxLength={140}
                   placeholder="Ringkasan topik masukan Anda..."
-                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#0058A3]`}
+                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#9A6B3F]`}
                 />
               </div>
 
@@ -185,7 +185,7 @@ export default function AnonymousFeedbackModal({
                   id="anon-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value as AnonymousFeedbackCategory)}
-                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#0058A3]`}
+                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs focus:outline-none focus:border-[#9A6B3F]`}
                 >
                   {ANONYMOUS_FEEDBACK_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
@@ -206,7 +206,7 @@ export default function AnonymousFeedbackModal({
                   onChange={(e) => setMessage(e.target.value)}
                   maxLength={4000}
                   placeholder="Tuliskan kritik, saran, ide inovasi, atau evaluasi lingkungan & fasilitas kerja secara terbuka..."
-                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs leading-relaxed focus:outline-none focus:border-[#0058A3]`}
+                  className={`w-full px-3 py-2 rounded-xl border ${t.border} ${t.inputBg} text-xs leading-relaxed focus:outline-none focus:border-[#9A6B3F]`}
                 />
               </div>
 
@@ -226,7 +226,7 @@ export default function AnonymousFeedbackModal({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-4 py-2 rounded-xl bg-[#FFDB00] hover:bg-[#facc15] text-[#111111] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    className="px-4 py-2 rounded-xl bg-[#9A6B3F] hover:bg-[#825832] text-[#FAF8F4] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
                     {submitting ? 'Mengirim...' : 'Kirim Masukan'}

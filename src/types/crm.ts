@@ -1,14 +1,5 @@
 export type UserRole = 'guest' | 'customer' | 'staff' | 'admin';
 
-export type LoyaltyTier = 'Member Baru' | 'Bronze' | 'Silver' | 'Gold';
-
-export type B2cSegment =
-  | 'High Value'
-  | 'Loyal'
-  | 'Regular'
-  | 'New'
-  | 'Inactive';
-
 export type B2bProspectStatus =
   | 'New Lead'
   | 'Contacted'
@@ -30,21 +21,42 @@ export const B2B_PROSPECT_STATUSES: B2bProspectStatus[] = [
   'Rejected',
 ];
 
-export const LOYALTY_TIERS: LoyaltyTier[] = [
-  'Member Baru',
-  'Bronze',
-  'Silver',
-  'Gold',
-];
+export const CUSTOMER_SOURCES = [
+  'Instagram',
+  'TikTok',
+  'Facebook',
+  'Google',
+  'WhatsApp',
+  'Marketplace',
+  'Rekomendasi Teman/Keluarga',
+  'Datang Langsung ke Toko',
+  'Lainnya',
+  'Belum Diketahui',
+] as const;
 
-export const B2C_SEGMENTS: B2cSegment[] = [
-  'High Value',
-  'Loyal',
-  'Regular',
-  'New',
-  'Inactive',
-];
+export type CustomerSource = (typeof CUSTOMER_SOURCES)[number];
 
+export interface UtmParams {
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  utm_term?: string;
+  landingPath?: string;
+  capturedAtMs?: number;
+}
+
+export interface CustomerSourceHistoryEntry {
+  id: number;
+  previousSource: string;
+  nextSource: string;
+  reason: string;
+  editedBy: string;
+  editedAt: string;
+  editedAtMs: number;
+}
+
+/** Represents a Ruangrupa Properti B2B Property Consultancy Package */
 export interface StoreProduct {
   id: number;
   sku: string;
@@ -64,11 +76,6 @@ export interface StoreProduct {
   image: string;
 }
 
-export interface CartItem {
-  productId: number;
-  qty: number;
-}
-
 export interface OrderItemLine {
   productId: number;
   name: string;
@@ -76,6 +83,7 @@ export interface OrderItemLine {
   unitPrice: number;
 }
 
+/** B2B Contract summary row mapped for Admin executive analytics */
 export interface StoreOrder {
   orderNumber: string;
   customerId?: number;
@@ -86,8 +94,8 @@ export interface StoreOrder {
   city: string;
   notes: string;
   paymentMethod: string;
-  paymentStatus: 'Menunggu Pembayaran' | 'Lunas' | 'Dibatalkan';
-  orderStatus: 'Diproses' | 'Dikemas Gudang IKEA' | 'Dalam Pengiriman' | 'Terkirim' | 'Dibatalkan';
+  paymentStatus: 'Lunas' | 'Termin' | 'Termin B2B' | 'Menunggu Pembayaran' | 'Dibatalkan';
+  orderStatus: string;
   totalAmount: number;
   items: OrderItemLine[];
   createdAt: string;
@@ -127,10 +135,12 @@ export interface B2bCompanyOrder {
   discountPercent: number;
   discountFixedIdr: number;
   netAmountIdr: number;
-  paymentStatus: 'Lunas' | 'Termin B2B' | 'Menunggu Pembayaran';
+  paymentStatus: 'Lunas' | 'Termin' | 'Termin B2B' | 'Menunggu Pembayaran' | 'Dibatalkan';
   orderDate: string; // YYYY-MM-DD
   orderDateMs: number;
   notes: string;
+  couponCode?: string;
+  rewardTitle?: string;
   createdBy: string;
   createdAt: string;
 }
@@ -142,6 +152,7 @@ export interface B2bCompany {
   industry: string;
   address: string;
   city: string;
+  province?: string;
   country: string;
   website: string;
   companyPhone: string;
@@ -149,6 +160,15 @@ export interface B2bCompany {
   npwp: string;
   companySize: string;
   leadSource: string;
+  customerSource?: CustomerSource;
+  firstTouchAttribution?: string;
+  lastTouchAttribution?: string;
+  campaignName?: string;
+  utmParams?: UtmParams;
+  sourceHistory?: CustomerSourceHistoryEntry[];
+  approvedGoldDiscount15?: boolean;
+  approvedGoldDiscountBy?: string;
+  approvedGoldDiscountAt?: string;
   interestedProduct: string;
   businessNeeds: string;
   estimatedValueIdr: number;
@@ -201,6 +221,7 @@ export interface B2bCompanyDraft {
   industry: string;
   address: string;
   city: string;
+  province?: string;
   country: string;
   website: string;
   companyPhone: string;
@@ -208,6 +229,11 @@ export interface B2bCompanyDraft {
   npwp: string;
   companySize: string;
   leadSource: string;
+  customerSource?: CustomerSource;
+  firstTouchAttribution?: string;
+  lastTouchAttribution?: string;
+  campaignName?: string;
+  utmParams?: UtmParams;
   interestedProduct: string;
   businessNeeds: string;
   estimatedValueText: string;
@@ -220,137 +246,6 @@ export interface B2bCompanyDraft {
   prospectStatus: B2bProspectStatus;
   initialCommunicationNote: string;
   pics: Omit<B2bPic, 'id'>[];
-}
-
-export interface LoyaltyHistoryEntry {
-  from: string;
-  to: LoyaltyTier;
-  reason: string;
-  changedBy: string;
-  changedAt: string;
-}
-
-export interface B2cActivity {
-  id: number;
-  type: 'Follow-up' | 'Communication' | 'Note';
-  channel: string;
-  title: string;
-  description: string;
-  followUpDate?: string;
-  isFollowUpDone: boolean;
-  createdBy: string;
-  createdAt: string;
-}
-
-export interface B2cCustomer {
-  id: number;
-  customerCode: string;
-  fullName: string;
-  email: string;
-  phone: string;
-  whatsapp: string;
-  address: string;
-  city: string;
-  category: string;
-  crmStatus: 'Active' | 'Inactive' | 'Blocked';
-  manualLoyaltyTier?: LoyaltyTier | null;
-  loyaltyHistory: LoyaltyHistoryEntry[];
-  internalNotes: string;
-  activities: B2cActivity[];
-  createdAt: string;
-  createdAtMs?: number;
-}
-
-export type ComplaintStatus =
-  | 'Baru'
-  | 'Sedang Diproses'
-  | 'Menunggu Balasan Customer'
-  | 'Selesai'
-  | 'Ditolak';
-
-export type ComplaintPriority = 'Rendah' | 'Sedang' | 'Tinggi' | 'Urgen';
-
-export const COMPLAINT_STATUSES: ComplaintStatus[] = [
-  'Baru',
-  'Sedang Diproses',
-  'Menunggu Balasan Customer',
-  'Selesai',
-  'Ditolak',
-];
-
-export const COMPLAINT_PRIORITIES: ComplaintPriority[] = [
-  'Rendah',
-  'Sedang',
-  'Tinggi',
-  'Urgen',
-];
-
-export interface ComplaintMessage {
-  id: number;
-  senderRole: 'customer' | 'staff' | 'admin';
-  senderName: string;
-  message: string;
-  attachmentDataUrl?: string;
-  createdAt: string;
-}
-
-export interface ComplaintInternalNote {
-  id: number;
-  authorName: string;
-  authorRole: 'staff' | 'admin';
-  note: string;
-  createdAt: string;
-}
-
-export interface Complaint {
-  id: number;
-  complaintNumber: string;
-  customerId?: number;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  category: string;
-  title: string;
-  description: string;
-  orderNumber?: string;
-  attachmentDataUrl?: string;
-  attachmentName?: string;
-  status: ComplaintStatus;
-  priority: ComplaintPriority;
-  assignedTo: string;
-  solution: string;
-  messages: ComplaintMessage[];
-  internalNotes: ComplaintInternalNote[];
-  createdAt: string;
-  createdAtMs: number;
-  updatedAtMs: number;
-  resolvedAtMs?: number | null;
-  satisfactionRating?: number;
-}
-
-export interface ComplaintNotification {
-  id: number;
-  complaintId: number;
-  complaintNumber: string;
-  targetAudience: 'internal' | 'customer';
-  targetCustomerEmail?: string;
-  title: string;
-  message: string;
-  isRead: boolean;
-  createdAt: string;
-}
-
-export interface SupportTicket {
-  id: number;
-  ticketNumber: string;
-  senderName: string;
-  senderEmail: string;
-  category: string;
-  orderNumber: string;
-  description: string;
-  status: 'Open' | 'In Progress' | 'Waiting for Customer' | 'Resolved' | 'Closed';
-  resolutionNotes: string;
-  createdAt: string;
 }
 
 export interface RegisteredUser {
@@ -388,7 +283,6 @@ export interface AuthSessionUser {
 export interface AuthBootstrapStatus {
   adminConfigured: boolean;
   employeesNeedPassword: string[];
-  customerNeedsPassword: boolean;
 }
 
 export interface InternalEmployeeAccount {
@@ -468,31 +362,6 @@ export interface AdminSalesAnalyticsResponse {
   recentOrders: StoreOrder[];
 }
 
-export interface AdminB2cCustomerInsight {
-  customerId: number;
-  customerCode: string;
-  fullName: string;
-  email: string;
-  phone: string;
-  city: string;
-  loyaltyTier: LoyaltyTier;
-  totalOrders: number;
-  paidOrders: number;
-  pendingOrders: number;
-  canceledOrders: number;
-  totalUnits: number;
-  totalPaidSpendIdr: number;
-  pendingSpendIdr: number;
-  lastOrderAt: string;
-  orders: StoreOrder[];
-  trendSeries?: {
-    label: string;
-    revenue: number;
-    ordersCount: number;
-    unitsSold: number;
-  }[];
-}
-
 export interface AdminB2bCompanyInsight {
   companyId: number;
   ptName: string;
@@ -526,25 +395,6 @@ export interface AdminPurchaseInsightsResponse {
   rangeLabel: string;
   startMs: number;
   endMs: number;
-  b2c: {
-    summary: {
-      totalCustomers: number;
-      activeBuyersCount: number;
-      totalOrders: number;
-      paidOrders: number;
-      pendingOrders: number;
-      totalUnits: number;
-      totalPaidSpendIdr: number;
-      totalPendingSpendIdr: number;
-    };
-    trendSeries: {
-      label: string;
-      revenue: number;
-      ordersCount: number;
-      unitsSold: number;
-    }[];
-    customers: AdminB2cCustomerInsight[];
-  };
   b2b: {
     summary: {
       totalApprovedClients: number;
@@ -568,7 +418,7 @@ export interface AdminPurchaseInsightsResponse {
 
 export interface EmployeeActivityLogEntry {
   id: string;
-  source: 'B2B' | 'B2C' | 'Pengaduan';
+  source: 'CRM' | 'Jadwal Tim' | 'B2B' | 'Jadwal PIC';
   title: string;
   detail: string;
   statusLabel: string;
@@ -723,24 +573,214 @@ export interface CompanySettings {
   announcement: string;
 }
 
+export type LoyaltyTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum';
+
+export interface LoyaltyTierRule {
+  tier: LoyaltyTier;
+  minScore: number;
+  benefitSummary: string;
+  defaultDiscountPercent: number;
+  requiresAdminApproval: boolean;
+}
+
+export interface LoyaltyConfig {
+  recencyWeight: number;
+  frequencyWeight: number;
+  monetaryWeight: number;
+  furnitureInactivityCycleDays: number;
+  gold15DiscountEnabledByAdmin: boolean;
+  tierRules: LoyaltyTierRule[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface CouponRedemptionRecord {
+  id: number;
+  code: string;
+  title: string;
+  kind: 'discount' | 'reward';
+  targetTier: LoyaltyTier | 'ALL';
+  companyId: number;
+  ptName: string;
+  discountPercent: number;
+  status: 'Diterbitkan' | 'Digunakan' | 'Kedaluwarsa';
+  requiresAdminApproval: boolean;
+  approvedByAdmin?: string;
+  approvedAt?: string;
+  orderNumber?: string;
+  issuedAt: string;
+  issuedAtMs: number;
+  redeemedAt?: string;
+  redeemedAtMs?: number | null;
+}
+
+export interface MarketingCostRecord {
+  id: number;
+  channel: CustomerSource;
+  campaignName: string;
+  periodDate: string; // YYYY-MM-DD
+  periodDateMs: number;
+  amountIdr: number;
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface EmailCampaignRecord {
+  id: number;
+  campaignCode: string;
+  name: string;
+  subject: string;
+  targetSegment: LoyaltyTier | 'ALL' | 'PurchaseHistory';
+  targetProductCategory?: string;
+  recipientCompanyIds: number[];
+  sentCount: number;
+  failedCount: number;
+  openedCount: number;
+  clickedCount: number;
+  respondedCount: number;
+  unsubscribedCount: number;
+  convertedCount: number;
+  trackingSupported: boolean;
+  notes: string;
+  createdBy: string;
+  sentAt: string;
+  sentAtMs: number;
+}
+
+export interface WebsitePromoRecord {
+  id: number;
+  code: string;
+  title: string;
+  description: string;
+  targetTier: LoyaltyTier | 'ALL';
+  discountPercent: number;
+  isActive: boolean;
+  viewsCount: number;
+  clicksCount: number;
+  redemptionsCount: number;
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export type WebsiteEventType =
+  | 'promo_view'
+  | 'promo_click'
+  | 'product_view'
+  | 'wishlist_add'
+  | 'cart_add';
+
+export interface WebsiteEngagementEvent {
+  id: number;
+  eventType: WebsiteEventType;
+  promoId?: number;
+  promoCode?: string;
+  productId?: number;
+  productName?: string;
+  companyId?: number;
+  ptName?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  linkedOrderNumber?: string;
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export interface CustomerSurveyRecord {
+  id: number;
+  companyId: number;
+  ptName: string;
+  csatScore: number; // 1 - 5
+  npsScore: number; // 0 - 10
+  cesScore: number; // 1 - 5 (5 = sangat mudah)
+  comment: string;
+  surveyDate: string;
+  surveyDateMs: number;
+  createdBy: string;
+}
+
+export interface CustomerComplaintRecord {
+  id: number;
+  ticketCode: string;
+  companyId: number;
+  ptName: string;
+  category: string;
+  description: string;
+  status: 'Terbuka' | 'Diproses' | 'Selesai';
+  openedAt: string;
+  openedAtMs: number;
+  resolvedAt?: string;
+  resolvedAtMs?: number | null;
+  assignedTo: string;
+}
+
+export interface EarlyWarningThresholdConfig {
+  furnitureInactivityDays: number;
+  loyalInactivityDays: number;
+  frequencyDropPct: number;
+  retentionDropPct: number;
+  emailOpenDropPct: number;
+  complaintSpikePct: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type EarlyWarningSeverity = 'Informasi' | 'Warning' | 'Critical';
+export type EarlyWarningHandlingStatus = 'Baru' | 'Ditindaklanjuti' | 'Selesai' | 'Diabaikan';
+
+export interface EarlyWarningCaseRecord {
+  id: number;
+  alertKey: string;
+  companyId: number;
+  companyName: string;
+  issueType: string;
+  decliningIndicator: string;
+  prevValue: string;
+  currValue: string;
+  pctChange: number | null;
+  severity: EarlyWarningSeverity;
+  recommendedAction: string;
+  alertDate: string;
+  alertDateMs: number;
+  handlingStatus: EarlyWarningHandlingStatus;
+  handlingNotes: string;
+  updatedBy: string;
+  updatedAtMs: number;
+}
+
 export interface MagnumCrmDatabase {
   products: StoreProduct[];
   orders: StoreOrder[];
   b2bCompanies: B2bCompany[];
   b2bDiscounts: B2bDiscountOffer[];
-  b2cCustomers: B2cCustomer[];
-  tickets: SupportTicket[];
-  complaints: Complaint[];
-  complaintCategories: string[];
-  complaintNotifications: ComplaintNotification[];
   workSchedules: WorkScheduleItem[];
   workNotifications: WorkOverdueNotification[];
+  marketingCosts?: MarketingCostRecord[];
+  loyaltyConfig?: LoyaltyConfig;
+  couponRedemptions?: CouponRedemptionRecord[];
+  emailCampaigns?: EmailCampaignRecord[];
+  websitePromos?: WebsitePromoRecord[];
+  websiteEngagementEvents?: WebsiteEngagementEvent[];
+  customerSurveys?: CustomerSurveyRecord[];
+  customerComplaints?: CustomerComplaintRecord[];
+  earlyWarningThresholds?: EarlyWarningThresholdConfig;
+  earlyWarningCases?: EarlyWarningCaseRecord[];
   users: RegisteredUser[];
   settings: CompanySettings;
   b2bDraft: B2bCompanyDraft | null;
 }
 
-export type IkeaCrmDatabase = MagnumCrmDatabase;
+export type RuangrupaCrmDatabase = MagnumCrmDatabase;
+
+export interface CustomerPortalResponse {
+  settings: CompanySettings;
+  products: StoreProduct[];
+  promos: WebsitePromoRecord[];
+  mySurveys: CustomerSurveyRecord[];
+  myComplaints: CustomerComplaintRecord[];
+  myWishlistProductIds: number[];
+}
 
 export interface ThemeTokens {
   bg: string;

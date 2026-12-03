@@ -2,8 +2,8 @@ import React, { useId } from 'react';
 import { ThemeTokens } from '../types/crm';
 
 /**
- * Interactive Tremor-inspired Chart Primitives (Apache-2.0 reference architecture)
- * Built cleanly on React 19 + GPU SVG for zero-lag mobile & desktop responsiveness.
+ * Interactive Chart Primitives for Ruangrupa Properti CRM
+ * Built cleanly on React 19 + GPU SVG with Oak/Espresso/Cream moodboard tokens.
  */
 
 export interface ChartEmptyProps {
@@ -20,8 +20,8 @@ export const ChartEmptyState = React.memo(function ChartEmptyState({
       className={`py-8 px-4 rounded-xl border border-dashed ${t.border} flex flex-col items-center justify-center text-center gap-1`}
     >
       <span className={`text-xs font-semibold ${t.textSec}`}>{message}</span>
-      <span className="text-[10px] opacity-60">
-        Data akan muncul otomatis saat transaksi, pelanggan, atau pengaduan bertambah.
+      <span className={`text-[10px] ${t.textSec} opacity-75`}>
+        Data akan muncul otomatis saat kontrak, prospek perusahaan, atau jadwal bertambah.
       </span>
     </div>
   );
@@ -50,8 +50,8 @@ export const TremorAreaChart = React.memo(function TremorAreaChart({
   selectedIndex,
   onSelectPoint,
   valueFormatter = (v) => String(v),
-  primaryColor = '#0058A3',
-  gradientId = 'tremorAreaIkea',
+  primaryColor = '#9A6B3F',
+  gradientId = 'tremorAreaRuangrupa',
   height = 172,
 }: AreaChartProps) {
   const uid = useId().replace(/:/g, '');
@@ -90,7 +90,7 @@ export const TremorAreaChart = React.memo(function TremorAreaChart({
       <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-auto overflow-visible">
         <defs>
           <linearGradient id={resolvedGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={primaryColor} stopOpacity="0.42" />
+            <stop offset="0%" stopColor={primaryColor} stopOpacity="0.34" />
             <stop offset="100%" stopColor={primaryColor} stopOpacity="0.02" />
           </linearGradient>
         </defs>
@@ -105,7 +105,7 @@ export const TremorAreaChart = React.memo(function TremorAreaChart({
               x2={w - padR}
               y2={gy}
               stroke="currentColor"
-              strokeOpacity="0.1"
+              strokeOpacity="0.12"
               strokeDasharray="3 3"
             />
           );
@@ -139,14 +139,14 @@ export const TremorAreaChart = React.memo(function TremorAreaChart({
                   cy={c.y}
                   r="7"
                   fill={primaryColor}
-                  fillOpacity="0.25"
+                  fillOpacity="0.22"
                 />
               )}
               <circle
                 cx={c.x}
                 cy={c.y}
                 r={isSel ? 4.8 : 3.4}
-                fill={isSel ? '#FFFFFF' : primaryColor}
+                fill={isSel ? '#FAF8F4' : primaryColor}
                 stroke={primaryColor}
                 strokeWidth="2"
               />
@@ -157,7 +157,7 @@ export const TremorAreaChart = React.memo(function TremorAreaChart({
                   textAnchor="middle"
                   fontSize="9"
                   fill="currentColor"
-                  opacity={isSel ? 1 : 0.68}
+                  opacity={isSel ? 1 : 0.72}
                   fontWeight={isSel ? '700' : '500'}
                 >
                   {c.datum.label}
@@ -191,8 +191,8 @@ export const TremorLineChart = React.memo(function TremorLineChart({
   onSelectPoint,
   primaryLabel,
   secondaryLabel,
-  primaryColor = '#FFDB00',
-  secondaryColor = '#38BDF8',
+  primaryColor = '#9A6B3F',
+  secondaryColor = '#6E685F',
   secondaryDashed = false,
   valueFormatter = (v) => String(v),
 }: LineChartProps) {
@@ -269,7 +269,7 @@ export const TremorLineChart = React.memo(function TremorLineChart({
             x2={w - padR}
             y2={padT + plotH * frac}
             stroke="currentColor"
-            strokeOpacity="0.1"
+            strokeOpacity="0.12"
             strokeDasharray="3 3"
           />
         ))}
@@ -309,13 +309,13 @@ export const TremorLineChart = React.memo(function TremorLineChart({
             >
               <circle cx={p.x} cy={p.y} r="14" fill="transparent" />
               {isSel && (
-                <circle cx={p.x} cy={p.y} r="7" fill={primaryColor} fillOpacity="0.25" />
+                <circle cx={p.x} cy={p.y} r="7" fill={primaryColor} fillOpacity="0.22" />
               )}
               <circle
                 cx={p.x}
                 cy={p.y}
                 r={isSel ? 4.6 : 3.2}
-                fill={isSel ? '#FFFFFF' : primaryColor}
+                fill={isSel ? '#FAF8F4' : primaryColor}
                 stroke={primaryColor}
                 strokeWidth="2"
               />
@@ -326,7 +326,7 @@ export const TremorLineChart = React.memo(function TremorLineChart({
                   textAnchor="middle"
                   fontSize="9"
                   fill="currentColor"
-                  opacity={isSel ? 1 : 0.68}
+                  opacity={isSel ? 1 : 0.72}
                   fontWeight={isSel ? '700' : '500'}
                 >
                   {d.label}
@@ -358,8 +358,8 @@ export const TremorBarChart = React.memo(function TremorBarChart({
   onSelectBar,
   primaryLabel,
   secondaryLabel,
-  primaryColor = '#0058A3',
-  secondaryColor = '#64748B',
+  primaryColor = '#9A6B3F',
+  secondaryColor = '#C59B6D',
 }: BarChartProps) {
   const hasAny = data.some((d) => d.value > 0 || (d.secondaryValue ?? 0) > 0);
   if (data.length === 0 || !hasAny) {
@@ -391,7 +391,7 @@ export const TremorBarChart = React.memo(function TremorBarChart({
         </div>
       )}
 
-      <div className="flex items-end gap-2 h-40 pt-4 pb-1 px-1 border-b border-white/10">
+      <div className="flex items-end gap-2 h-40 pt-4 pb-1 px-1 border-b border-[#DDD4C4] dark:border-[#3A332A]">
         {data.map((d, idx) => {
           const isSel = selectedIndex === idx;
           const pctPrimary = Math.max(d.value > 0 ? 8 : 2, Math.round((d.value / maxVal) * 100));
@@ -405,7 +405,9 @@ export const TremorBarChart = React.memo(function TremorBarChart({
               type="button"
               onClick={() => onSelectBar(idx)}
               className={`flex-1 h-full flex flex-col justify-end items-center gap-1 group focus:outline-none rounded-lg px-0.5 transition-colors ${
-                isSel ? 'bg-[#0058A3]/18' : 'hover:bg-white/[0.04]'
+                isSel
+                  ? 'bg-[#9A6B3F]/15 dark:bg-[#C59B6D]/20'
+                  : 'hover:bg-[#EFEAE0] dark:hover:bg-white/[0.04]'
               }`}
               aria-label={`${d.label}: ${d.value}`}
             >
@@ -487,7 +489,7 @@ export const TremorDonutChart = React.memo(function TremorDonutChart({
             r={r}
             fill="none"
             stroke="currentColor"
-            strokeOpacity="0.08"
+            strokeOpacity="0.1"
             strokeWidth="15"
           />
           {slices.map((s) => {
@@ -530,8 +532,8 @@ export const TremorDonutChart = React.memo(function TremorDonutChart({
               onClick={() => onSelectSlice(s.key)}
               className={`w-full px-2.5 py-1.5 rounded-xl border text-left flex items-center justify-between gap-2 text-[11px] transition-all ${
                 isSel
-                  ? 'border-[#0058A3] bg-[#0058A3]/15 font-bold'
-                  : `${t.border} ${t.surfaceVar} hover:border-[#0058A3]/50`
+                  ? 'border-[#9A6B3F] bg-[#9A6B3F]/12 font-bold'
+                  : `${t.border} ${t.surfaceVar} hover:border-[#9A6B3F]/55`
               }`}
             >
               <span className="flex items-center gap-2 min-w-0">
@@ -542,7 +544,7 @@ export const TremorDonutChart = React.memo(function TremorDonutChart({
                 <span className="truncate">{s.label}</span>
               </span>
               <span className="font-mono tabular-nums shrink-0">
-                {s.value} <span className="opacity-65">({pct}%)</span>
+                {s.value} <span className="opacity-70">({pct}%)</span>
               </span>
             </button>
           );
@@ -551,3 +553,107 @@ export const TremorDonutChart = React.memo(function TremorDonutChart({
     </div>
   );
 });
+
+export interface BreakdownBarItem {
+  key: string;
+  label: string;
+  sublabel?: string;
+  value: number;
+  formattedValue: string;
+  color?: string;
+}
+
+interface BreakdownProgressBarsProps {
+  t: ThemeTokens;
+  items: BreakdownBarItem[];
+  selectedKey?: string | null;
+  onSelectKey?: (key: string) => void;
+  emptyMessage?: string;
+}
+
+export const BreakdownProgressBars = React.memo(function BreakdownProgressBars({
+  t,
+  items,
+  selectedKey,
+  onSelectKey,
+  emptyMessage = 'Belum ada komposisi data pada periode ini.',
+}: BreakdownProgressBarsProps) {
+  const total = items.reduce((s, item) => s + Math.max(0, item.value), 0);
+  const maxVal = Math.max(1, ...items.map((item) => Math.max(0, item.value)));
+
+  if (items.length === 0 || total === 0) {
+    return <ChartEmptyState t={t} message={emptyMessage} />;
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {items.map((item, idx) => {
+        const sharePct = Math.round((Math.max(0, item.value) / total) * 100);
+        const barWidthPct = Math.max(4, Math.round((Math.max(0, item.value) / maxVal) * 100));
+        const isSel = selectedKey === item.key;
+        const barColor =
+          item.color || (idx === 0 ? '#9A6B3F' : idx === 1 ? '#C59B6D' : '#6E685F');
+
+        return (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => onSelectKey?.(item.key)}
+            disabled={!onSelectKey}
+            className={`w-full text-left p-2 rounded-xl border transition-all ${
+              isSel
+                ? 'border-[#9A6B3F] bg-[#9A6B3F]/12'
+                : `${t.border} ${t.surfaceVar} ${onSelectKey ? 'hover:border-[#9A6B3F]/55 cursor-pointer' : 'cursor-default'}`
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: barColor }}
+                />
+                <span className="font-bold truncate">{item.label}</span>
+                {item.sublabel && (
+                  <span className={`text-[10px] truncate ${t.textSec}`}>· {item.sublabel}</span>
+                )}
+              </div>
+              <div className="font-mono tabular-nums shrink-0 flex items-center gap-1.5">
+                <span className="font-extrabold">{item.formattedValue}</span>
+                <span className={`text-[10px] ${t.textSec}`}>({sharePct}%)</span>
+              </div>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#DDD4C4]/70 dark:bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-500 ease-out"
+                style={{
+                  width: `${barWidthPct}%`,
+                  backgroundColor: barColor,
+                }}
+              />
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+});
+
+export function KpiMetricDeltaPill({
+  deltaPct,
+}: {
+  deltaPct: number | null | undefined;
+}) {
+  if (deltaPct === null || deltaPct === undefined) return null;
+  const positive = deltaPct >= 0;
+  return (
+    <span
+      className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold tabular-nums border ${
+        positive
+          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/35'
+          : 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-600/35'
+      }`}
+    >
+      {positive ? `+${deltaPct}%` : `${deltaPct}%`}
+    </span>
+  );
+}

@@ -7,11 +7,19 @@ import {
   AnonymousFeedbackStatus,
   AuthBootstrapStatus,
   AuthSessionUser,
-  IkeaCrmDatabase,
+  CustomerComplaintRecord,
+  CustomerPortalResponse,
+  CustomerSource,
+  CustomerSurveyRecord,
+  EarlyWarningHandlingStatus,
+  EarlyWarningSeverity,
+  EarlyWarningThresholdConfig,
   InternalEmployeeAccount,
+  LoyaltyConfig,
+  LoyaltyTier,
+  RuangrupaCrmDatabase,
   SalesPeriodFilter,
-  StoreOrder,
-  StoreProduct,
+  WebsiteEventType,
   WorkOverdueNotification,
   WorkScheduleItem,
 } from '../types/crm';
@@ -100,18 +108,6 @@ export const apiClient = {
     });
   },
 
-  register(payload: {
-    fullName: string;
-    email: string;
-    phone: string;
-    password: string;
-  }): Promise<{ token: string; user: AuthSessionUser }> {
-    return apiRequest('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
   getMe(): Promise<{ token: string; user: AuthSessionUser }> {
     return apiRequest('/api/auth/me');
   },
@@ -120,65 +116,43 @@ export const apiClient = {
     return apiRequest('/api/auth/logout', { method: 'POST' });
   },
 
-  getStoreBootstrap(): Promise<{
-    products: StoreProduct[];
-    settings: IkeaCrmDatabase['settings'];
-  }> {
-    return apiRequest('/api/store/bootstrap');
-  },
-
-  lookupStoreOrder(orderNumber: string): Promise<Partial<StoreOrder> | null> {
-    return apiRequest(`/api/store/orders/${encodeURIComponent(orderNumber)}`);
-  },
-
-  placeStoreOrder(payload: {
-    customerName: string;
-    customerEmail: string;
-    customerPhone: string;
-    address: string;
-    city: string;
-    notes: string;
-    paymentMethod: string;
-    items: { productId: number; qty: number }[];
-  }): Promise<{
-    order: StoreOrder;
-    products: StoreProduct[];
-    customer?: IkeaCrmDatabase['b2cCustomers'][number] | null;
-  }> {
-    return apiRequest('/api/store/orders', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  verifyStoreOrderPayment(
-    orderNumber: string
-  ): Promise<{ order: StoreOrder; customer?: IkeaCrmDatabase['b2cCustomers'][number] | null }> {
-    return apiRequest(`/api/store/orders/${encodeURIComponent(orderNumber)}/verify-payment`, {
-      method: 'POST',
-    });
-  },
-
-  getCustomerPortal(): Promise<{
-    customer: IkeaCrmDatabase['b2cCustomers'][number] | null;
-    orders: StoreOrder[];
-    complaints: IkeaCrmDatabase['complaints'];
-    complaintCategories: string[];
-    notifications: IkeaCrmDatabase['complaintNotifications'];
-    products: StoreProduct[];
-    settings: IkeaCrmDatabase['settings'];
-  }> {
+  // Customer Portal (Customer, Staff & Admin)
+  getCustomerPortal(): Promise<CustomerPortalResponse> {
     return apiRequest('/api/customer/portal', {}, true);
   },
 
-  createCustomerComplaint(payload: {
+  recordCustomerEvent(payload: {
+    eventType: WebsiteEventType;
+    promoId?: number;
+    productId?: number;
+    utm_source?: string;
+    utm_medium?: string;
+    utm_campaign?: string;
+  }): Promise<{ ok: boolean }> {
+    return apiRequest(
+      '/api/customer/events',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  submitCustomerSurvey(payload: {
+    csatScore: number;
+    npsScore: number;
+    cesScore: number;
+    comment?: string;
+  }): Promise<{ ok: boolean; record: CustomerSurveyRecord }> {
+    return apiRequest(
+      '/api/customer/surveys',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  submitCustomerComplaint(payload: {
     category: string;
-    title: string;
     description: string;
-    orderNumber?: string;
-    attachmentDataUrl?: string;
-    attachmentName?: string;
-  }): Promise<{ complaint: IkeaCrmDatabase['complaints'][number] }> {
+  }): Promise<{ ok: boolean; record: CustomerComplaintRecord }> {
     return apiRequest(
       '/api/customer/complaints',
       { method: 'POST', body: JSON.stringify(payload) },
@@ -186,40 +160,12 @@ export const apiClient = {
     );
   },
 
-  replyCustomerComplaint(
-    complaintId: number,
-    payload: { message: string; attachmentDataUrl?: string }
-  ): Promise<{ complaint: IkeaCrmDatabase['complaints'][number] }> {
-    return apiRequest(
-      `/api/customer/complaints/${complaintId}/reply`,
-      { method: 'POST', body: JSON.stringify(payload) },
-      true
-    );
-  },
-
-  markAllCustomerNotifsRead(): Promise<{ ok: boolean }> {
-    return apiRequest('/api/customer/notifications/read-all', { method: 'POST' }, true);
-  },
-
-  updateCustomerProfile(payload: {
-    fullName: string;
-    phone: string;
-    city: string;
-    address: string;
-  }): Promise<{ user: AuthSessionUser; customer: IkeaCrmDatabase['b2cCustomers'][number] }> {
-    return apiRequest(
-      '/api/customer/profile',
-      { method: 'PATCH', body: JSON.stringify(payload) },
-      true
-    );
-  },
-
-  // Staff CRM
-  getInternalCrmDb(): Promise<{ db: IkeaCrmDatabase }> {
+  // CRM Workspace (Staff & Admin)
+  getInternalCrmDb(): Promise<{ db: RuangrupaCrmDatabase }> {
     return apiRequest('/api/internal/crm', {}, true);
   },
 
-  syncInternalCrmDb(db: IkeaCrmDatabase): Promise<{ db: IkeaCrmDatabase }> {
+  syncInternalCrmDb(db: RuangrupaCrmDatabase): Promise<{ db: RuangrupaCrmDatabase }> {
     return apiRequest(
       '/api/internal/crm',
       { method: 'PUT', body: JSON.stringify({ db }) },
@@ -227,7 +173,7 @@ export const apiClient = {
     );
   },
 
-  resetInternalCrmDb(): Promise<{ db: IkeaCrmDatabase }> {
+  resetInternalCrmDb(): Promise<{ db: RuangrupaCrmDatabase }> {
     return apiRequest('/api/internal/reset', { method: 'POST' }, true);
   },
 
@@ -243,7 +189,224 @@ export const apiClient = {
     );
   },
 
-  // Admin 4-Function APIs
+  // CRM KPI & Modules APIs
+  updateCompanySource(
+    companyId: number,
+    payload: {
+      customerSource: CustomerSource;
+      firstTouchAttribution?: string;
+      lastTouchAttribution?: string;
+      campaignName?: string;
+      reason?: string;
+    }
+  ): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      `/api/crm/companies/${companyId}/source`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  addMarketingCost(payload: {
+    channel: CustomerSource;
+    campaignName?: string;
+    periodDate: string;
+    amountIdr: number;
+    notes?: string;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/marketing-costs',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  deleteMarketingCost(id: number): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(`/api/crm/marketing-costs/${id}`, { method: 'DELETE' }, true);
+  },
+
+  updateLoyaltyConfig(loyaltyConfig: LoyaltyConfig): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/loyalty-config',
+      { method: 'PUT', body: JSON.stringify({ loyaltyConfig }) },
+      true
+    );
+  },
+
+  approveGoldDiscount(
+    companyId: number,
+    approve: boolean
+  ): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      `/api/crm/companies/${companyId}/approve-gold-discount`,
+      { method: 'POST', body: JSON.stringify({ approve }) },
+      true
+    );
+  },
+
+  issueCoupon(payload: {
+    code: string;
+    title: string;
+    kind: 'discount' | 'reward';
+    targetTier: LoyaltyTier | 'ALL';
+    companyId: number;
+    discountPercent: number;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest('/api/crm/coupons', { method: 'POST', body: JSON.stringify(payload) }, true);
+  },
+
+  redeemCoupon(
+    couponId: number,
+    orderNumber?: string
+  ): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      `/api/crm/coupons/${couponId}/redeem`,
+      { method: 'POST', body: JSON.stringify({ orderNumber }) },
+      true
+    );
+  },
+
+  createEmailCampaign(payload: {
+    name: string;
+    subject: string;
+    targetSegment: LoyaltyTier | 'ALL' | 'PurchaseHistory';
+    targetProductCategory?: string;
+    recipientCompanyIds: number[];
+    sentCount: number;
+    failedCount: number;
+    openedCount: number;
+    clickedCount: number;
+    respondedCount: number;
+    unsubscribedCount: number;
+    convertedCount: number;
+    trackingSupported: boolean;
+    notes?: string;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/email-campaigns',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  updateEmailCampaignMetrics(
+    id: number,
+    patch: Partial<{
+      sentCount: number;
+      failedCount: number;
+      openedCount: number;
+      clickedCount: number;
+      respondedCount: number;
+      unsubscribedCount: number;
+      convertedCount: number;
+      trackingSupported: boolean;
+    }>
+  ): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      `/api/crm/email-campaigns/${id}/metrics`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      true
+    );
+  },
+
+  createWebsitePromo(payload: {
+    code: string;
+    title: string;
+    description?: string;
+    targetTier: LoyaltyTier | 'ALL';
+    discountPercent: number;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/website-promos',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  recordWebsiteEvent(payload: {
+    eventType: WebsiteEventType;
+    promoId?: number;
+    productId?: number;
+    companyId?: number;
+    utm_source?: string;
+    utm_medium?: string;
+    utm_campaign?: string;
+    linkedOrderNumber?: string;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/website-events',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  recordCustomerSurvey(payload: {
+    companyId: number;
+    csatScore: number;
+    npsScore: number;
+    cesScore: number;
+    comment?: string;
+    surveyDate?: string;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest('/api/crm/surveys', { method: 'POST', body: JSON.stringify(payload) }, true);
+  },
+
+  createCustomerComplaint(payload: {
+    companyId: number;
+    category: string;
+    description: string;
+    assignedTo?: string;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/complaints',
+      { method: 'POST', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  updateCustomerComplaintStatus(
+    id: number,
+    status: 'Terbuka' | 'Diproses' | 'Selesai'
+  ): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      `/api/crm/complaints/${id}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      true
+    );
+  },
+
+  updateEarlyWarningThresholds(
+    thresholds: EarlyWarningThresholdConfig
+  ): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/early-warning/thresholds',
+      { method: 'PUT', body: JSON.stringify({ thresholds }) },
+      true
+    );
+  },
+
+  updateEarlyWarningCase(payload: {
+    alertKey: string;
+    companyId: number;
+    companyName: string;
+    issueType: string;
+    decliningIndicator: string;
+    prevValue: string;
+    currValue: string;
+    pctChange: number | null;
+    severity: EarlyWarningSeverity;
+    recommendedAction: string;
+    handlingStatus: EarlyWarningHandlingStatus;
+    handlingNotes: string;
+  }): Promise<{ ok: boolean; db: RuangrupaCrmDatabase }> {
+    return apiRequest(
+      '/api/crm/early-warning/cases',
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      true
+    );
+  },
+
+  // Admin Executive APIs
   getAdminSales(params: {
     period: SalesPeriodFilter;
     start?: string;
@@ -383,7 +546,6 @@ export const apiClient = {
     return apiRequest(`/api/admin/work-schedules/${scheduleId}/resolve`, { method: 'POST' }, true);
   },
 
-  // GitHub Repo Sync & Updated Bundle Export
   getGithubStatus(): Promise<{
     configured: boolean;
     owner: string;
@@ -434,7 +596,7 @@ export const apiClient = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Crm-ikea-updated.zip';
+    a.download = 'Ruangrupa-Properti-CRM.zip';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

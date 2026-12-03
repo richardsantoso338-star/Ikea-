@@ -39,7 +39,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     getServerDb();
-    console.log(`IKEA Indonesia SimpleCRM server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Ruangrupa Properti & Furniture CRM server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
